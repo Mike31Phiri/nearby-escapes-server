@@ -19,6 +19,10 @@ export class CreateBookingDto {
 
   @IsOptional()
   @IsString()
+  experienceSlotId?: string;
+
+  @IsOptional()
+  @IsString()
   transportId?: string;
 
   @IsOptional()
@@ -28,23 +32,18 @@ export class CreateBookingDto {
 
   // For stays
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   checkIn?: string;
 
   // For stays
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   checkOut?: string;
 
   // For experiences / transport
   @IsOptional()
   @IsDateString()
   date?: string;
-
-  // For experiences / transport time slot (e.g. "09:00", "14:00")
-  @IsOptional()
-  @IsString()
-  timeSlot?: string;
 
   @IsInt()
   @Min(1)

@@ -9,8 +9,6 @@ import {
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { ReadStoreService } from '../read-store/read-store.service';
-import { BookingReadService } from './booking-read.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import {
   GuestBookingsGroupedDto,
@@ -19,8 +17,11 @@ import {
 import { GuestBookingItemDto } from './dto/guest-bookings.dto';
 import { HostCancelReservationResponseDto } from './dto/host-cancel.dto';
 import { BookingStatus, PropertyStatus } from '@prisma/client';
-import { formatBooking } from './bookings.mapper';
-import { combineDateAndTimeInZone, dateInTimeZone } from '../common/zoned-date-time';
+import {
+  formatBooking,
+  groupBookingsByCategory,
+  toGuestBookingItem,
+} from './bookings.mapper';
 
 const BOOKING_REFERENCE_LOCK_KEY = 94721531;
 
@@ -29,11 +30,78 @@ export class BookingsService {
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
-    private readStore: ReadStoreService,
-    private readService: BookingReadService,
   ) {}
 
   private readonly logger = new Logger(BookingsService.name);
+
+  private dateInTimeZone(date: Date, timeZone = 'Africa/Lusaka'): string {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+        .formatToParts(date)
+        .filter((part) => part.type !== 'literal')
+        .map((part) => [part.type, part.value]),
+    );
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+
+  private combineDateAndTimeInZone(
+    dateValue: Date | string,
+    timeValue: string,
+    timeZone = 'Africa/Lusaka',
+  ): Date {
+    const dateString =
+      typeof dateValue === 'string'
+        ? dateValue.slice(0, 10)
+        : dateValue.toISOString().slice(0, 10);
+    const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString);
+    const timeParts = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(timeValue);
+    if (!dateParts || !timeParts) {
+      throw new RangeError('Date and time must use YYYY-MM-DD and HH:mm formats');
+    }
+
+    const [, year, month, day] = dateParts;
+    const [, hour, minute] = timeParts;
+    const targetAsUtc = Date.UTC(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hour),
+      Number(minute),
+    );
+    const formatter = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+
+    let timestamp = targetAsUtc;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const parts = Object.fromEntries(
+        formatter
+          .formatToParts(new Date(timestamp))
+          .filter((part) => part.type !== 'literal')
+          .map((part) => [part.type, Number(part.value)]),
+      );
+      const representedAsUtc = Date.UTC(
+        parts.year,
+        parts.month - 1,
+        parts.day,
+        parts.hour,
+        parts.minute,
+      );
+      timestamp += targetAsUtc - representedAsUtc;
+    }
+    return new Date(timestamp);
+  }
 
   async create(userId: string | undefined, dto: CreateBookingDto) {
     const propertyId = dto.propertyId || dto.listingId;
@@ -49,18 +117,11 @@ export class BookingsService {
             id: true,
             name: true,
             email: true,
-            hostProfile: {
-              select: {
-                businessName: true,
-                defaultCheckInTime: true,
-                defaultCheckOutTime: true,
-              },
-            },
           },
         },
-        stays: { where: { deletedAt: null } },
-        experiences: { where: { deletedAt: null } },
-        transports: { where: { deletedAt: null } },
+        stays: { where: { deletedAt: null, isActive: true } },
+        experiences: { where: { deletedAt: null, isActive: true } },
+        transports: { where: { deletedAt: null, isActive: true } },
       },
     });
 
@@ -82,18 +143,11 @@ export class BookingsService {
               id: true,
               name: true,
               email: true,
-              hostProfile: {
-                select: {
-                  businessName: true,
-                  defaultCheckInTime: true,
-                  defaultCheckOutTime: true,
-                },
-              },
             },
           },
-          stays: { where: { deletedAt: null } },
-          experiences: { where: { deletedAt: null } },
-          transports: { where: { deletedAt: null } },
+          stays: { where: { deletedAt: null, isActive: true } },
+          experiences: { where: { deletedAt: null, isActive: true } },
+          transports: { where: { deletedAt: null, isActive: true } },
         },
       });
       if (!property) {
@@ -105,13 +159,6 @@ export class BookingsService {
                 id: true,
                 name: true,
                 email: true,
-                hostProfile: {
-                  select: {
-                    businessName: true,
-                    defaultCheckInTime: true,
-                    defaultCheckOutTime: true,
-                  },
-                },
               },
             },
             stays: { where: { deletedAt: null } },
@@ -123,12 +170,31 @@ export class BookingsService {
     }
 
     if (!property) throw new NotFoundException('Property not found');
-    if (property.deletedAt || property.status !== 'ACTIVE') {
+    if (
+      property.deletedAt ||
+      (property.status !== 'ACTIVE' &&
+        (!['STAY', 'EXPERIENCE'].includes(property.type) ||
+          property.status !== 'BOOKED'))
+    ) {
       throw new BadRequestException('Property is not available');
     }
 
-    // Resolve guest user
-    let guestUserId = userId;
+    // A property host may create the same booking on behalf of a guest. Their
+    // own account must not be recorded as the guest for their property.
+    const bookingActor = userId
+      ? await this.prisma.user.findUnique({ where: { id: userId } })
+      : null;
+    const isHostBookingForGuest =
+      bookingActor?.role === 'HOST' && bookingActor.id === property.hostId;
+    if (isHostBookingForGuest && !dto.customerEmail?.trim()) {
+      throw new BadRequestException(
+        'customerEmail is required when a host creates a booking for a guest',
+      );
+    }
+
+    // Resolve the guest user. Both guest and host initiated bookings then use
+    // the same date-based inventory reservation transaction below.
+    let guestUserId = isHostBookingForGuest ? undefined : userId;
     let guestUser = guestUserId
       ? await this.prisma.user.findUnique({ where: { id: guestUserId } })
       : null;
@@ -172,14 +238,19 @@ export class BookingsService {
     let stayCheckInAt: Date | null = null;
     let stayCheckOutAt: Date | null = null;
     let experienceId: string | null = null;
+    let experienceDate: Date | null = null;
+    let experienceDay: string | null = null;
     let transportId: string | null = null;
 
     if (property.type === 'STAY') {
       const stay = dto.stayId
         ? property.stays.find((s) => s.id === dto.stayId)
         : property.stays[0];
-      stayId = stay?.id || null;
-      unitPrice = stay ? stay.rate : 120000;
+      if (!stay) {
+        throw new ConflictException('This property has no active stay inventory.');
+      }
+      stayId = stay.id;
+      unitPrice = stay.rate;
 
       if (!dto.checkIn || !dto.checkOut) {
         throw new BadRequestException(
@@ -187,37 +258,39 @@ export class BookingsService {
         );
       }
 
-      const checkInDate = new Date(dto.checkIn);
-      const checkOutDate = new Date(dto.checkOut);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dto.checkIn) || !/^\d{4}-\d{2}-\d{2}$/.test(dto.checkOut)) {
+        throw new BadRequestException('Stay check-in and check-out must be date-only values (YYYY-MM-DD)');
+      }
+      const checkInDate = dto.checkIn;
+      const checkOutDate = dto.checkOut;
       if (checkInDate >= checkOutDate) {
         throw new BadRequestException(
           'checkOut date must be after checkIn date',
         );
       }
 
-      const checkInAt = dto.checkIn.includes('T')
-        ? checkInDate
-        : combineDateAndTimeInZone(
-            dto.checkIn,
-            property.host.hostProfile?.defaultCheckInTime || '14:00',
-          );
-      const checkOutAt = dto.checkOut.includes('T')
-        ? checkOutDate
-        : combineDateAndTimeInZone(
-            dto.checkOut,
-            property.host.hostProfile?.defaultCheckOutTime || '10:00',
-          );
+      const propertyDraft =
+        (property.draftData as Record<string, any> | null) ?? {};
+      const policies = propertyDraft.policies ?? {};
+      const schedule = policies.schedule ?? propertyDraft.schedule ?? {};
+      const checkInTime = schedule.checkInFrom || '14:00';
+      const checkOutTime = schedule.checkOutBefore || '10:30';
+      const checkInAt = this.combineDateAndTimeInZone(checkInDate, checkInTime);
+      const checkOutAt = this.combineDateAndTimeInZone(checkOutDate, checkOutTime);
       if (checkInAt >= checkOutAt) {
         throw new BadRequestException(
           'Check-out time must be after check-in time',
         );
       }
+      if (checkInAt <= now) {
+        throw new BadRequestException('Check-in must be in the future');
+      }
       stayCheckInAt = checkInAt;
       stayCheckOutAt = checkOutAt;
 
       if (stayId) {
-        const checkInDay = dateInTimeZone(checkInAt);
-        const checkOutDay = dateInTimeZone(checkOutAt);
+        const checkInDay = this.dateInTimeZone(checkInAt);
+        const checkOutDay = this.dateInTimeZone(checkOutAt);
         const blocks = await this.prisma.stayDateBlock.findMany({
           where: {
             stayId,
@@ -238,8 +311,8 @@ export class BookingsService {
           if (block.checkOutAt && block.checkOutAt <= now) return false;
           const blockStart =
             block.checkInAt ||
-            combineDateAndTimeInZone(block.startDate, '00:00');
-          const blockEnd = block.checkOutAt || combineDateAndTimeInZone(
+            this.combineDateAndTimeInZone(block.startDate, '00:00');
+          const blockEnd = block.checkOutAt || this.combineDateAndTimeInZone(
             new Date(block.endDate.getTime() + 86400000),
             '00:00',
           );
@@ -256,20 +329,37 @@ export class BookingsService {
       const exp = dto.experienceId
         ? property.experiences.find((e) => e.id === dto.experienceId)
         : property.experiences[0];
-      experienceId = exp?.id || null;
-      unitPrice = exp ? exp.rate : 85000;
+      if (!exp) {
+        throw new ConflictException('This property has no active experience units.');
+      }
+      experienceId = exp.id;
+      unitPrice = exp.rate;
 
       if (!dto.date) {
         throw new BadRequestException(
           'date is required for experience bookings',
         );
       }
+      const requestedDate = new Date(dto.date);
+      if (Number.isNaN(requestedDate.getTime())) {
+        throw new BadRequestException('A valid experience date is required');
+      }
+      experienceDay = this.dateInTimeZone(requestedDate);
+      experienceDate = new Date(`${experienceDay}T00:00:00.000Z`);
+      if (!dto.experienceSlotId) {
+        throw new BadRequestException(
+          'experienceSlotId is required for experience bookings',
+        );
+      }
     } else if (property.type === 'TRANSPORT') {
       const trans = dto.transportId
         ? property.transports.find((t) => t.id === dto.transportId)
         : property.transports[0];
-      transportId = trans?.id || null;
-      unitPrice = trans ? trans.rate : 45000;
+      if (!trans) {
+        throw new ConflictException('This property has no active transport units.');
+      }
+      transportId = trans.id;
+      unitPrice = trans.rate;
 
       if (!dto.date) {
         throw new BadRequestException(
@@ -306,10 +396,16 @@ export class BookingsService {
           );
         }
 
-        if (!isSimulated) {
-          const overlapping = await tx.stayBooking.findFirst({
+        const stayInventories = await tx.stayInventory.findMany({
+          where: { id: { in: lockedInventories.map(({ id }) => id) } },
+          orderBy: { createdAt: 'asc' },
+        });
+
+        let stayInv: (typeof stayInventories)[number] | undefined;
+        for (const inventory of stayInventories) {
+          const overlappingBookings = await tx.stayBooking.count({
             where: {
-              stayId,
+              stayInventoryId: inventory.id,
               checkIn: { lt: stayCheckOutAt },
               checkOut: { gt: stayCheckInAt },
               booking: {
@@ -320,23 +416,15 @@ export class BookingsService {
               },
             },
           });
-          if (overlapping) {
-            throw new ConflictException(
-              'These dates are already booked or held for this room/unit.',
-            );
+
+          if (overlappingBookings < inventory.total) {
+            stayInv = inventory;
+            break;
           }
         }
-
-        const stayInventories = await tx.stayInventory.findMany({
-          where: { id: { in: lockedInventories.map(({ id }) => id) } },
-          orderBy: { createdAt: 'asc' },
-        });
-        const stayInv = stayInventories.find(
-          (inventory) => inventory.available > 0,
-        );
         if (!stayInv) {
           throw new ConflictException(
-            'No stay inventory is currently available.',
+            'These dates have no available room or unit capacity.',
           );
         }
         stayInventoryId = stayInv.id;
@@ -354,10 +442,42 @@ export class BookingsService {
           where: { id: { in: lockedSlots.map(({ id }) => id) } },
           orderBy: { createdAt: 'asc' },
         });
-        const expSlot = slots.find((slot) => slot.available >= dto.guests);
+        const expSlot = slots.find((slot) => slot.id === dto.experienceSlotId);
         if (!expSlot) {
           throw new ConflictException(
-            'This experience slot does not have enough available capacity.',
+            'The selected experience slot is not active for this experience.',
+          );
+        }
+        if (!experienceDate || !experienceDay) {
+          throw new BadRequestException('Experience date is required');
+        }
+        const eventStart = this.combineDateAndTimeInZone(
+          experienceDay,
+          expSlot.startTime,
+        );
+        if (eventStart <= now) {
+          throw new BadRequestException(
+            'The selected experience slot must be in the future.',
+          );
+        }
+        const nextDay = new Date(experienceDate.getTime() + 86400000);
+        const currentCapacity = await tx.experienceBooking.aggregate({
+          where: {
+            experienceSlotId: expSlot.id,
+            date: { gte: experienceDate, lt: nextDay },
+            booking: {
+              OR: [
+                { status: { in: ['CONFIRMED', 'CHECKED_IN', 'COMPLETED'] } },
+                { status: 'PENDING', expiresAt: { gt: now } },
+              ],
+            },
+          },
+          _sum: { guests: true },
+        });
+        const reservedGuests = currentCapacity._sum.guests ?? 0;
+        if (reservedGuests + dto.guests > expSlot.maxCapacity) {
+          throw new ConflictException(
+            'The selected experience slot has insufficient capacity for this date.',
           );
         }
         experienceSlotId = expSlot.id;
@@ -443,13 +563,6 @@ export class BookingsService {
             guests: dto.guests,
           },
         });
-        const inventoryUpdate = await tx.stayInventory.updateMany({
-          where: { id: inventoryId, available: { gt: 0 } },
-          data: { booked: { increment: 1 }, available: { decrement: 1 } },
-        });
-        if (inventoryUpdate.count !== 1) {
-          throw new ConflictException('No stay inventory is currently available.');
-        }
       } else if (property.type === 'EXPERIENCE' && experienceId) {
         const slotId = experienceSlotId;
         if (!slotId || !dto.date) {
@@ -457,30 +570,18 @@ export class BookingsService {
             'Experience slot and date are required',
           );
         }
+        if (!experienceDate) {
+          throw new BadRequestException('Experience date is required');
+        }
         await tx.experienceBooking.create({
           data: {
             bookingId: createdBooking.id,
             experienceId,
             experienceSlotId: slotId,
-            date: new Date(dto.date),
+            date: experienceDate,
             guests: dto.guests,
           },
         });
-        const slotUpdate = await tx.experienceSlot.updateMany({
-          where: {
-            id: slotId,
-            available: { gte: dto.guests },
-          },
-          data: {
-            booked: { increment: dto.guests },
-            available: { decrement: dto.guests },
-          },
-        });
-        if (slotUpdate.count !== 1) {
-          throw new ConflictException(
-            'This experience slot does not have enough available capacity.',
-          );
-        }
       } else if (property.type === 'TRANSPORT' && transportId) {
         const inventoryId = transportInventoryId;
         if (!inventoryId || !dto.date) {
@@ -536,7 +637,6 @@ export class BookingsService {
       });
     });
 
-    await this.readStore.enqueueSync(property.id).catch(() => null);
 
     const listingName = property.name;
     const checkInStr = dto.checkIn
@@ -562,10 +662,7 @@ export class BookingsService {
           guestName: guestUser.name || 'Guest',
           hostUserId: property.hostId,
           hostEmail: property.host.email,
-          hostName:
-            (property.host as any)?.hostProfile?.businessName ||
-            property.host.name ||
-            'Host',
+          hostName: property.host.name || 'Host',
           bookingRef: booking.bookingRef,
           listingId: property.id,
           listingName,
@@ -583,10 +680,7 @@ export class BookingsService {
           guestName: guestUser.name || 'Guest',
           hostUserId: property.hostId,
           hostEmail: property.host.email,
-          hostName:
-            (property.host as any)?.hostProfile?.businessName ||
-            property.host.name ||
-            'Host',
+          hostName: property.host.name || 'Host',
           bookingRef: booking.bookingRef,
           listingId: property.id,
           listingName,
@@ -626,7 +720,6 @@ export class BookingsService {
       await this.syncPropertyStatus(tx, booking.propertyId);
     });
 
-    await this.readStore.enqueueSync(booking.propertyId).catch(() => null);
 
     return { success: true, message: 'Hold released successfully' };
   }
@@ -634,26 +727,168 @@ export class BookingsService {
   async getGuestBookingsGrouped(
     userId: string,
   ): Promise<GuestBookingsGroupedDto> {
-    return this.readService.getGuestBookingsGrouped(userId);
+    const bookings = await this.prisma.booking.findMany({
+      where: { guestId: userId },
+      include: {
+        property: {
+          include: {
+            images: { orderBy: { sortOrder: 'asc' }, take: 1 },
+            host: { select: { id: true, name: true, phone: true } },
+          },
+        },
+        payment: true,
+        stayBooking: true,
+        experienceBooking: true,
+        transportBooking: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const items = bookings.map((booking) => toGuestBookingItem(booking, todayStr));
+    const grouped = groupBookingsByCategory(items);
+
+    return {
+      upcoming: grouped.upcoming,
+      active: grouped.active,
+      recent: grouped.recent,
+      cancelled: grouped.cancelled,
+      stats: {
+        totalBookingsCount: items.length,
+        upcomingCount: grouped.upcoming.length,
+        activeCount: grouped.active.length,
+        recentCount: grouped.recent.length,
+      },
+    };
   }
 
   async getGuestBookings(
     userId: string,
     query: GetGuestBookingsQueryDto,
   ): Promise<GuestBookingItemDto[]> {
-    return this.readService.getGuestBookings(userId, query);
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.max(1, Math.min(100, Number(query.limit) || 20));
+    const grouped = await this.getGuestBookingsGrouped(userId);
+
+    let list: GuestBookingItemDto[];
+    switch (query.category) {
+      case 'upcoming':
+        list = grouped.upcoming;
+        break;
+      case 'active':
+        list = grouped.active;
+        break;
+      case 'recent':
+        list = grouped.recent;
+        break;
+      case 'cancelled':
+        list = grouped.cancelled;
+        break;
+      default:
+        list = [
+          ...grouped.active,
+          ...grouped.upcoming,
+          ...grouped.recent,
+          ...grouped.cancelled,
+        ];
+    }
+
+    const skip = (page - 1) * limit;
+    return list.slice(skip, skip + limit);
   }
 
   async findOne(id: string, userId: string, userRole: string) {
-    return this.readService.findOne(id, userId, userRole);
+    const booking = await this.prisma.booking.findFirst({
+      where: { OR: [{ id }, { bookingRef: id }] },
+      include: {
+        property: {
+          include: {
+            host: { select: { id: true, name: true, phone: true } },
+            images: { orderBy: { sortOrder: 'asc' }, take: 1 },
+          },
+        },
+        stayBooking: true,
+        experienceBooking: true,
+        transportBooking: true,
+        guest: { select: { name: true, email: true, phone: true } },
+        payment: true,
+      },
+    });
+    if (!booking) throw new NotFoundException('Booking not found');
+    if (
+      booking.guestId !== userId &&
+      booking.hostId !== userId &&
+      userRole !== 'ADMIN' &&
+      userRole !== 'SUPER_ADMIN'
+    ) {
+      throw new ForbiddenException();
+    }
+    return formatBooking(booking);
   }
 
   async getReceipt(id: string, userId: string, userRole: string) {
-    return this.readService.getReceipt(id, userId, userRole);
+    const booking = await this.prisma.booking.findFirst({
+      where: { OR: [{ id }, { bookingRef: id }] },
+      include: {
+        property: { select: { name: true } },
+        payment: {
+          select: {
+            id: true,
+            amount: true,
+            status: true,
+            provider: true,
+            providerRef: true,
+            receiptUrl: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
+      },
+    });
+    if (!booking) throw new NotFoundException('Booking not found');
+    if (
+      booking.guestId !== userId &&
+      booking.hostId !== userId &&
+      userRole !== 'ADMIN' &&
+      userRole !== 'SUPER_ADMIN'
+    ) {
+      throw new ForbiddenException();
+    }
+    if (!booking.payment || booking.payment.status !== 'PAID') {
+      throw new BadRequestException(
+        'A payment receipt is available after the booking is paid',
+      );
+    }
+
+    return {
+      bookingRef: booking.bookingRef,
+      propertyName: booking.property.name,
+      amount: booking.payment.amount,
+      currency: booking.currency,
+      status: booking.payment.status.toLowerCase(),
+      provider: booking.payment.provider,
+      transactionReference: booking.payment.providerRef,
+      receiptUrl: booking.payment.receiptUrl,
+      paidAt: booking.payment.updatedAt,
+      issuedAt: booking.payment.createdAt,
+    };
   }
 
   async findMyBookings(userId: string, role?: string) {
-    return this.readService.findMyBookings(userId, role);
+    const where: any =
+      role === 'host' ? { hostId: userId } : { guestId: userId };
+    const bookings = await this.prisma.booking.findMany({
+      where,
+      include: {
+        property: { include: { host: { select: { name: true } } } },
+        stayBooking: true,
+        experienceBooking: true,
+        transportBooking: true,
+        payment: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return bookings.map((booking) => formatBooking(booking));
   }
 
   async cancel(idOrBookingRef: string, userId: string, reason?: string) {
@@ -737,7 +972,6 @@ export class BookingsService {
     ]);
     const cancelListingName = updated.property?.name || booking.bookingRef;
 
-    await this.readStore.enqueueSync(booking.propertyId).catch(() => null);
 
     await this.notifications.onBookingCancelled({
       guestUserId: booking.guestId,
@@ -745,10 +979,7 @@ export class BookingsService {
       guestName: guestForCancel!.name || 'Guest',
       hostUserId: booking.hostId,
       hostEmail: hostForCancel!.email,
-      hostName:
-        (hostForCancel as any)?.hostProfile?.businessName ||
-        hostForCancel!.name ||
-        'Host',
+      hostName: hostForCancel!.name || 'Host',
       bookingRef: booking.bookingRef,
       listingId: booking.propertyId,
       listingName: cancelListingName,
@@ -793,7 +1024,8 @@ export class BookingsService {
     if (
       booking.hostId !== hostId &&
       booking.property.hostId !== hostId &&
-      user?.role !== 'ADMIN'
+      user?.role !== 'ADMIN' &&
+      user?.role !== 'SUPER_ADMIN'
     ) {
       throw new ForbiddenException(
         'Only the host of this property can perform this cancellation',
@@ -828,18 +1060,13 @@ export class BookingsService {
 
     // ── Reopen Inventory, Cancel Booking, and Sync Property Status ────────────────
     await this.prisma.$transaction(async (tx) => {
-      if (booking.stayBooking) {
-        await tx.stayInventory.update({
-          where: { id: booking.stayBooking.stayInventoryId },
-          data: { booked: { decrement: 1 }, available: { increment: 1 } },
-        });
-      } else if (booking.experienceBooking) {
-        await tx.experienceSlot.update({
-          where: { id: booking.experienceBooking.experienceSlotId },
-          data: {
-            booked: { decrement: booking.experienceBooking.guests },
-            available: { increment: booking.experienceBooking.guests },
+      if (booking.stayBooking?.checkedInAt) {
+        await tx.stayInventory.updateMany({
+          where: {
+            id: booking.stayBooking.stayInventoryId,
+            booked: { gt: 0 },
           },
+          data: { booked: { decrement: 1 }, available: { increment: 1 } },
         });
       } else if (booking.transportBooking) {
         await tx.transportInventory.update({
@@ -868,8 +1095,6 @@ export class BookingsService {
       await this.syncPropertyStatus(tx, booking.propertyId);
     });
 
-    // 3. Sync read-store index so search and calendar availability reflect reopened inventory immediately
-    await this.readStore.enqueueSync(booking.propertyId).catch(() => null);
 
     // 4. Send cancellation notifications to guest and host
     await this.prisma.notification
@@ -959,7 +1184,6 @@ export class BookingsService {
         stayBooking: true,
         experienceBooking: true,
         transportBooking: true,
-        host: { include: { hostProfile: true } },
         payout: true,
       },
     });
@@ -969,7 +1193,8 @@ export class BookingsService {
     if (
       booking.hostId !== userId &&
       booking.property.hostId !== userId &&
-      user?.role !== 'ADMIN'
+      user?.role !== 'ADMIN' &&
+      user?.role !== 'SUPER_ADMIN'
     ) {
       throw new ForbiddenException(
         'Only the host of this property can perform check-in',
@@ -1034,7 +1259,6 @@ export class BookingsService {
         stayBooking: true,
         experienceBooking: true,
         transportBooking: true,
-        host: { include: { hostProfile: true } },
         payout: true,
       },
     });
@@ -1065,6 +1289,42 @@ export class BookingsService {
     const commission = Math.round(booking.amount * 0.15);
     const netAmount = booking.amount - commission;
 
+    const checkedInBooking = await this.prisma.$transaction(async (tx) => {
+      if (booking.stayBooking) {
+        const checkIn = await tx.stayBooking.updateMany({
+          where: { bookingId: booking.id, checkedInAt: null },
+          data: { checkedInAt: new Date() },
+        });
+        if (checkIn.count !== 1) {
+          throw new ConflictException('This booking has already been checked in.');
+        }
+
+        const inventory = await tx.stayInventory.updateMany({
+          where: {
+            id: booking.stayBooking.stayInventoryId,
+            available: { gt: 0 },
+          },
+          data: { booked: { increment: 1 }, available: { decrement: 1 } },
+        });
+        if (inventory.count !== 1) {
+          throw new ConflictException('No physical stay inventory is available.');
+        }
+      }
+
+      return tx.booking.update({
+        where: { id: booking.id },
+        data: { status: 'CHECKED_IN' },
+        include: {
+          property: true,
+          stayBooking: true,
+          experienceBooking: true,
+          transportBooking: true,
+          guest: true,
+          payout: true,
+        },
+      });
+    });
+
     let payout = booking.payout;
     if (!payout) {
       payout = await this.prisma.payout.create({
@@ -1075,35 +1335,25 @@ export class BookingsService {
           commission,
           netAmount,
           status: 'PROCESSING',
-          method:
-            (booking.host as any)?.hostProfile?.payoutMethod || 'BANK_TRANSFER',
+          method: 'BANK_TRANSFER',
           bookingRefs: [booking.bookingRef],
           processedAt: new Date(),
         },
       });
     }
 
-    if (booking.stayBooking) {
-      await this.prisma.stayBooking.update({
-        where: { bookingId: booking.id },
-        data: { checkedInAt: new Date() },
-      });
-    }
-
-    const updated = await this.prisma.booking.update({
-      where: { id: booking.id },
-      data: {
-        status: 'CHECKED_IN',
-      },
-      include: {
-        property: true,
-        stayBooking: true,
-        experienceBooking: true,
-        transportBooking: true,
-        guest: true,
-        payout: true,
-      },
-    });
+    const updated =
+      (await this.prisma.booking.findUnique({
+        where: { id: booking.id },
+        include: {
+          property: true,
+          stayBooking: true,
+          experienceBooking: true,
+          transportBooking: true,
+          guest: true,
+          payout: true,
+        },
+      })) || checkedInBooking;
 
     // Notify Host about payout release
     await this.prisma.notification
@@ -1165,7 +1415,8 @@ export class BookingsService {
     if (
       booking.hostId !== userId &&
       booking.property.hostId !== userId &&
-      user?.role !== 'ADMIN'
+      user?.role !== 'ADMIN' &&
+      user?.role !== 'SUPER_ADMIN'
     ) {
       throw new ForbiddenException(
         'Only the host of this property can perform check-out',
@@ -1234,7 +1485,6 @@ export class BookingsService {
         ),
       );
 
-    await this.readStore.enqueueSync(booking.propertyId).catch(() => null);
 
     return {
       message:
@@ -1258,24 +1508,10 @@ export class BookingsService {
         where: { bookingId: booking.id },
         include: { stayInventory: true },
       });
-      if (sb && sb.stayInventory) {
-        await tx.stayInventory.update({
-          where: { id: sb.stayInventory.id },
+      if (sb?.checkedInAt && sb.stayInventory) {
+        await tx.stayInventory.updateMany({
+          where: { id: sb.stayInventory.id, booked: { gt: 0 } },
           data: { booked: { decrement: 1 }, available: { increment: 1 } },
-        });
-      }
-    } else if (booking.experienceBooking) {
-      const eb = await tx.experienceBooking.findUnique({
-        where: { bookingId: booking.id },
-        include: { experienceSlot: true },
-      });
-      if (eb && eb.experienceSlot) {
-        await tx.experienceSlot.update({
-          where: { id: eb.experienceSlot.id },
-          data: {
-            booked: { decrement: eb.guests },
-            available: { increment: eb.guests },
-          },
         });
       }
     } else if (booking.transportBooking) {
@@ -1322,26 +1558,22 @@ export class BookingsService {
 
     if (!property || property.deletedAt) return;
 
+    // Stay availability is date-range based, not a property-wide counter.
+    // A fully occupied stay is still bookable for dates after its reservations.
+    if (property.type === 'STAY' || property.type === 'EXPERIENCE') {
+      if (property.status === PropertyStatus.BOOKED) {
+        await tx.property.update({
+          where: { id: propertyId },
+          data: { status: PropertyStatus.ACTIVE },
+        });
+      }
+      return;
+    }
+
     let totalAvailable = 0;
     let totalUnits = 0;
 
-    if (property.type === 'STAY') {
-      for (const stay of property.stays) {
-        const inventories = stay.inventory || [];
-        for (const inv of inventories) {
-          totalUnits++;
-          totalAvailable += inv.available;
-        }
-      }
-    } else if (property.type === 'EXPERIENCE') {
-      for (const exp of property.experiences) {
-        const slots = exp.slots || [];
-        for (const slot of slots) {
-          totalUnits++;
-          totalAvailable += slot.available;
-        }
-      }
-    } else if (property.type === 'TRANSPORT') {
+    if (property.type === 'TRANSPORT') {
       for (const trans of property.transports) {
         const inventories = trans.inventory || [];
         for (const inv of inventories) {
@@ -1408,18 +1640,31 @@ export class BookingsService {
 
     for (const booking of expiredBookings) {
       try {
-        await this.prisma.$transaction(async (tx) => {
-          await tx.booking.update({
-            where: { id: booking.id },
+        const claimed = await this.prisma.$transaction(async (tx) => {
+          const transition = await tx.booking.updateMany({
+            where: {
+              id: booking.id,
+              status: 'PENDING',
+              expiresAt: { lt: now },
+            },
+            // The conditional transition claims this hold for one scheduler
+            // instance. Concurrent instances get count 0 and must not release
+            // the same inventory a second time.
             data: { status: 'EXPIRED', expiresAt: null },
           });
 
+          if (transition.count !== 1) {
+            return false;
+          }
+
           await this.restoreInventoryForBooking(tx, booking);
           await this.syncPropertyStatus(tx, booking.propertyId);
+          return true;
         });
 
-        await this.readStore.enqueueSync(booking.propertyId).catch(() => null);
-        processed.push(booking.bookingRef);
+        if (claimed) {
+          processed.push(booking.bookingRef);
+        }
       } catch (err: any) {
         this.logger.error(
           `Failed to expire hold for booking ${booking.bookingRef}: ${err.message}`,

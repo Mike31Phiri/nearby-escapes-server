@@ -5,6 +5,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { PrismaService } from './prisma/prisma.service';
@@ -12,13 +13,39 @@ import { PrismaService } from './prisma/prisma.service';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  const allowedOrigins = new Set(
+    (process.env.FRONTEND_URL || 'http://localhost:3001')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+      .map((origin) =>
+        new URL(origin.includes('://') ? origin : `https://${origin}`).origin,
+      ),
+  );
+
   app.enableCors({
-    origin: true,
+    origin: (origin, callback) =>
+      callback(null, !origin || allowedOrigins.has(origin)),
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
   });
   app.use(helmet());
   app.use(cookieParser());
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const isUnsafeMethod = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+    const hasAuthCookie = Boolean(req.cookies?.access_token);
+    const origin = req.get('origin');
+
+    if (
+      isUnsafeMethod &&
+      hasAuthCookie &&
+      (!origin || !allowedOrigins.has(origin))
+    ) {
+      return res.status(403).json({ message: 'Invalid request origin' });
+    }
+
+    return next();
+  });
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
@@ -47,16 +74,13 @@ async function bootstrap() {
       )
       .addTag('Auth', 'Authentication & registration')
       .addTag('Users', 'User profile management')
-      .addTag('Hosts', 'Host profile & approval')
       .addTag('Listings', 'Unified listings — stays, experiences, transport')
       .addTag('Bookings', 'Booking management')
       .addTag('Payments', 'DPO payment processing')
       .addTag('Reviews', 'Reviews and ratings')
       .addTag('Notifications', 'In-app notifications')
       .addTag('Wishlist', 'Saved/wishlisted listings')
-      .addTag('Availability', 'Date blocking, seasonal pricing')
       .addTag('Uploads', 'Photo uploads')
-      .addTag('Admin', 'Admin dashboard & management')
       .build();
 
     const document = SwaggerModule.createDocument(app, config);

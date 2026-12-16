@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -7,10 +8,12 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   Min,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { ExperienceSlotInputDto } from './create-experience.dto';
 
 export class StayUnitItemDto {
   @ApiPropertyOptional({ example: 'unit-1' })
@@ -66,16 +69,19 @@ export class StayDetailsDto {
   @ApiPropertyOptional({ example: '14:00' })
   @IsOptional()
   @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   checkInFrom?: string;
 
   @ApiPropertyOptional({ example: '20:00' })
   @IsOptional()
   @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   checkInUntil?: string;
 
   @ApiPropertyOptional({ example: '11:00' })
   @IsOptional()
   @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   checkOutBefore?: string;
 
   @ApiPropertyOptional({ type: [String], example: ['Pool', 'River view'] })
@@ -104,27 +110,6 @@ export class StayDetailsDto {
   units?: StayUnitItemDto[];
 }
 
-export class ExperienceTimeSlotItemDto {
-  @ApiPropertyOptional({ example: 'slot-1' })
-  @IsOptional()
-  @IsString()
-  id?: string;
-
-  @ApiPropertyOptional({ example: 'Morning Departure' })
-  @IsOptional()
-  @IsString()
-  label?: string;
-
-  @ApiProperty({ example: '08:30 AM' })
-  @IsString()
-  timeSlot: string;
-
-  @ApiProperty({ example: 8 })
-  @IsInt()
-  @Min(1)
-  capacity: number;
-}
-
 export class ExperienceItineraryItemDto {
   @ApiProperty({ example: '06:00 AM' })
   @IsString()
@@ -141,36 +126,20 @@ export class ExperienceItineraryItemDto {
 }
 
 export class ExperienceDetailsDto {
-  @ApiPropertyOptional({ example: 'Safari & Wildlife' })
+  @ApiPropertyOptional({ example: 'A guided wildlife safari through the reserve.' })
   @IsOptional()
   @IsString()
-  activityType?: string;
+  overview?: string;
 
-  @ApiPropertyOptional({ example: 'game_drive_safari' })
+  @ApiPropertyOptional({ example: 'WILDLIFE', enum: ['ENTERTAINMENT', 'CULTURAL', 'ADVENTURE', 'NATURE', 'CULINARY', 'WELLNESS', 'SPORT', 'EDUCATIONAL', 'WILDLIFE', 'PHOTOGRAPHY', 'OTHER'] })
   @IsOptional()
-  @IsString()
-  subtype?: string;
+  @IsIn(['ENTERTAINMENT', 'CULTURAL', 'ADVENTURE', 'NATURE', 'CULINARY', 'WELLNESS', 'SPORT', 'EDUCATIONAL', 'WILDLIFE', 'PHOTOGRAPHY', 'OTHER'])
+  experienceType?: string;
 
-  @ApiPropertyOptional({ example: 180 })
+  @ApiPropertyOptional({ enum: ['FLEXIBLE', 'MODERATE', 'STRICT'], example: 'MODERATE' })
   @IsOptional()
-  @IsInt()
-  durationMinutes?: number;
-
-  @ApiPropertyOptional({ example: 10 })
-  @IsOptional()
-  @IsInt()
-  maxParticipants?: number;
-
-  @ApiPropertyOptional({ enum: ['easy', 'moderate', 'challenging'], example: 'moderate' })
-  @IsOptional()
-  @IsIn(['easy', 'moderate', 'challenging'])
-  difficulty?: 'easy' | 'moderate' | 'challenging';
-
-  @ApiPropertyOptional({ type: [String], example: ['Professional Guide', 'Bottled Water'] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  whatsIncluded?: string[];
+  @IsIn(['FLEXIBLE', 'MODERATE', 'STRICT'])
+  cancellationPolicy?: 'FLEXIBLE' | 'MODERATE' | 'STRICT';
 
   @ApiPropertyOptional({ type: [String], example: ['Professional Guide'] })
   @IsOptional()
@@ -178,59 +147,17 @@ export class ExperienceDetailsDto {
   @IsString({ each: true })
   inclusions?: string[];
 
-  @ApiPropertyOptional({ type: [String], example: ['Tips', 'Alcoholic drinks'] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  whatsNotIncluded?: string[];
-
   @ApiPropertyOptional({ type: [String], example: ['Tips'] })
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
   exclusions?: string[];
 
-  @ApiPropertyOptional({ type: [String], example: ['Sunscreen', 'Hat'] })
+  @ApiPropertyOptional({ type: [String], example: ['Bring sunscreen', 'Arrive 15 minutes early'] })
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
-  whatToBring?: string[];
-
-  @ApiPropertyOptional({ type: [String], example: ['Sunscreen'] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  whatToCarry?: string[];
-
-  @ApiPropertyOptional({ type: [String], example: ['Drones'] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  whatNotToBring?: string[];
-
-  @ApiPropertyOptional({ type: [String], example: ['Arrive 15 minutes before departure'] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  importantInformation?: string[];
-
-  @ApiPropertyOptional({ type: [String], example: ['Arrive 15 mins early'] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  guidelines?: string[];
-
-  @ApiPropertyOptional({ type: [String], example: ['Wheelchair users', 'Severe mobility impairments'] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  notSuitableFor?: string[];
-
-  @ApiPropertyOptional({ type: [String], example: ['Wheelchair users'] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  suitability?: string[];
+  additionalInfo?: string[];
 
   @ApiPropertyOptional({ example: 'Livingstone Harbor Gate 2' })
   @IsOptional()
@@ -249,19 +176,12 @@ export class ExperienceDetailsDto {
   @Type(() => ExperienceItineraryItemDto)
   itinerary?: ExperienceItineraryItemDto[];
 
-  @ApiPropertyOptional({ type: [ExperienceTimeSlotItemDto] })
-  @IsOptional()
+  @ApiProperty({ type: [ExperienceSlotInputDto] })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
-  @Type(() => ExperienceTimeSlotItemDto)
-  timeSlots?: ExperienceTimeSlotItemDto[];
-
-  @ApiPropertyOptional({ type: [ExperienceTimeSlotItemDto] })
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => ExperienceTimeSlotItemDto)
-  slots?: ExperienceTimeSlotItemDto[];
+  @Type(() => ExperienceSlotInputDto)
+  slots: ExperienceSlotInputDto[];
 }
 
 export class TransportFleetUnitItemDto {
@@ -410,119 +330,17 @@ export class CreateUnifiedListingDto {
   @IsIn(['stay', 'experience', 'transport'])
   type?: 'stay' | 'experience' | 'transport';
 
-  @ApiPropertyOptional({ example: 'game_drive_safari' })
+  @ApiPropertyOptional({ type: ExperienceDetailsDto })
   @IsOptional()
-  @IsString()
-  subtype?: string;
-
-  @ApiPropertyOptional({ example: 'Livingstone Harbor Gate 2' })
-  @IsOptional()
-  @IsString()
-  meetingPoint?: string;
-
-  @ApiPropertyOptional({ example: 'Lusaka Showgrounds - Main Gate 2' })
-  @IsOptional()
-  @IsString()
-  meetingPointAddress?: string;
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  whatsIncluded?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  inclusions?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  whatsNotIncluded?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  exclusions?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  whatToBring?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  whatToCarry?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  whatNotToBring?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  importantInformation?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  guidelines?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  notSuitableFor?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  suitability?: string[];
-
-  @ApiPropertyOptional({ type: [ExperienceItineraryItemDto] })
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => ExperienceItineraryItemDto)
-  itinerary?: ExperienceItineraryItemDto[];
-
-  @ApiPropertyOptional({ type: [ExperienceTimeSlotItemDto] })
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => ExperienceTimeSlotItemDto)
-  slots?: ExperienceTimeSlotItemDto[];
-
-  @ApiPropertyOptional({ type: [ExperienceTimeSlotItemDto] })
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => ExperienceTimeSlotItemDto)
-  timeSlots?: ExperienceTimeSlotItemDto[];
+  @ValidateNested()
+  @Type(() => ExperienceDetailsDto)
+  experienceDetails?: ExperienceDetailsDto;
 
   @ApiPropertyOptional({ type: StayDetailsDto })
   @IsOptional()
   @ValidateNested()
   @Type(() => StayDetailsDto)
   stayDetails?: StayDetailsDto;
-
-  @ApiPropertyOptional({ type: ExperienceDetailsDto })
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => ExperienceDetailsDto)
-  experienceDetails?: ExperienceDetailsDto;
 
   @ApiPropertyOptional({ type: TransportDetailsDto })
   @IsOptional()

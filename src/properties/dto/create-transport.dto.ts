@@ -1,6 +1,8 @@
 import { IsString, IsOptional, IsInt, Min, IsBoolean, IsArray, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
-import { CreateListingPolicyDto } from './listing-policy.dto';
+import { CreatePropertyPolicyDto } from './property-policy.dto';
+import { TripType } from '@prisma/client';
+import { IsEnum } from 'class-validator';
 
 
 export class CreateTransportDto {
@@ -24,31 +26,52 @@ export class CreateTransportDto {
   vehicleType?: string; // "Bus", "Minibus", "4x4", "Boat"
 
   @IsOptional()
-  @IsInt()
-  @Min(1)
-  capacity?: number;
+  @IsString()
+  rentalType?: string;
+
+  @IsOptional()
+  @IsString()
+  routeType?: string;
+
+  @IsOptional()
+  @IsEnum(TripType)
+  tripType?: TripType;
+
+  @IsOptional()
+  @IsString()
+  returnFrom?: string;
+
+  @IsOptional()
+  @IsString()
+  returnTo?: string;
+
+  @IsOptional()
+  @IsString()
+  departureTime?: string;
+
+  @IsOptional()
+  @IsString()
+  returnTime?: string;
 
   @IsOptional()
   @IsInt()
   @Min(0)
-  pricePerSeat?: number; // in Ngwee
+  rate?: number; // Ngwee
 
   @IsOptional()
-  schedule?: any; // JSON departure schedule
+  @IsInt()
+  @Min(1)
+  capacity?: number;
 
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
 
   @IsOptional()
-  @IsInt()
-  sortOrder?: number;
-
-  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
-  @Type(() => CreateListingPolicyDto)
-  policies?: CreateListingPolicyDto[];
+  @Type(() => CreatePropertyPolicyDto)
+  policies?: CreatePropertyPolicyDto[];
 
   @IsOptional()
   @IsArray()
@@ -81,23 +104,40 @@ export class UpdateTransportDto {
   vehicleType?: string;
 
   @IsOptional()
-  @IsInt()
-  @Min(1)
-  capacity?: number;
+  @IsString()
+  rentalType?: string;
+
+  @IsOptional()
+  @IsString()
+  routeType?: string;
+
+  @IsOptional()
+  @IsEnum(TripType)
+  tripType?: TripType;
+
+  @IsOptional()
+  @IsString()
+  returnFrom?: string;
+
+  @IsOptional()
+  @IsString()
+  returnTo?: string;
+
+  @IsOptional()
+  @IsString()
+  departureTime?: string;
+
+  @IsOptional()
+  @IsString()
+  returnTime?: string;
 
   @IsOptional()
   @IsInt()
   @Min(0)
-  pricePerSeat?: number;
-
-  @IsOptional()
-  schedule?: any;
+  rate?: number;
 
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
 
-  @IsOptional()
-  @IsInt()
-  sortOrder?: number;
 }

@@ -3,11 +3,8 @@ import {
   ConflictException,
   Injectable,
   UnauthorizedException,
-  Inject,
-  forwardRef,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { UsersService } from '../users/users.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ConfigService } from '@nestjs/config';
@@ -24,97 +21,29 @@ import { randomUUID } from 'crypto';
 export class AuthService {
   constructor(
     private prisma: PrismaService,
-    @Inject(forwardRef(() => UsersService)) private usersService: UsersService,
     private jwt: JwtService,
     private notifications: NotificationsService,
     private config: ConfigService,
   ) {}
 
-  private generateVerificationCode(): string {
-    return Math.floor(100000 + Math.random() * 900000).toString();
-  }
-
   async register(dto: RegisterDto) {
-    const existing = await this.usersService.findByEmail(dto.email);
-    const hashed = await bcrypt.hash(dto.password, 10);
-    const verificationCode = this.generateVerificationCode();
-    const verificationCodeExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
-
-    
-    let user;
+    const existing = await this.prisma.user.findUnique({
+      where: { email: dto.email },
+    });
     if (existing) {
-      if (existing.isVerified || existing.verificationStatus === 'VERIFIED') {
-        throw new ConflictException('An account with this email already exists and is verified. Please log in.');
-      }
-
-      // User did not complete verification and returned to register again:
-      // Overwrite current info except email, and issue a fresh verification code
-      user = await this.prisma.user.update({
-        where: { id: existing.id },
-        data: {
-          name: dto.name,
-          password: hashed,
-          phone: dto.phone || null,
-          isVerified: false,
-          verificationStatus: 'PENDING',
-          verificationCode,
-          verificationCodeExpiry,
-        },
-      });
-    } else {
-      user = await this.prisma.user.create({
-        data: {
-          email: dto.email,
-          password: hashed,
-          name: dto.name,
-          phone: dto.phone || null,
-          role: 'GUEST',
-          isVerified: false,
-          verificationStatus: 'PENDING',
-          verificationCode,
-          verificationCodeExpiry,
-        },
-      });
+      throw new ConflictException(
+        'An account with this email already exists. Please log in.',
+      );
     }
 
-    // Send verification email only upon signing up / re-registering
-    await this.notifications.sendVerificationCode(user.email, user.name, verificationCode);
-
-    return {
-      token: this.signToken(user.id, user.email),
-      user: this.sanitize(user),
-      message: existing
-        ? 'Registration updated! A new 6-digit verification code has been sent to your email.'
-        : 'Registration successful! A 6-digit verification code has been sent to your email.',
-    };
-  }
-
-  async verifyEmail(dto: VerifyEmailDto) {
-    const user = await this.usersService.findByEmail(dto.email);
-    if (!user) {
-      throw new BadRequestException('Invalid email or verification code');
-    }
-
-    if (user.isVerified) {
-      return {
-        success: true,
-        message: 'Email is already verified.',
-        user: this.sanitize(user),
-        token: this.signToken(user.id, user.email),
-      };
-    }
-
-    if (!user.verificationCode || user.verificationCode !== dto.code.trim()) {
-      throw new BadRequestException('Invalid verification code');
-    }
-
-    if (!user.verificationCodeExpiry || user.verificationCodeExpiry < new Date()) {
-      throw new BadRequestException('Verification code has expired. Please request a new code.');
-    }
-
-    const updatedUser = await this.prisma.user.update({
-      where: { id: user.id },
+    const hashed = await bcrypt.hash(dto.password, 10);
+    const user = await this.prisma.user.create({
       data: {
+        email: dto.email,
+        password: hashed,
+        name: dto.name,
+        phone: dto.phone || null,
+        role: 'GUEST',
         isVerified: true,
         verificationStatus: 'VERIFIED',
         verificationCode: null,
@@ -123,61 +52,77 @@ export class AuthService {
     });
 
     return {
-      success: true,
-      message: 'Email verified successfully!',
-      token: this.signToken(updatedUser.id, updatedUser.email),
-      user: this.sanitize(updatedUser),
+      token: this.signToken(user.id, user.email, user.authTokenVersion),
+      user: this.sanitize(user),
+      message: 'Registration successful. Your account is ready to use.',
     };
   }
 
-  async resendVerificationCode(dto: ResendVerificationDto) {
-    const user = await this.usersService.findByEmail(dto.email);
-    if (!user) {
-      return { message: 'If an account exists with this email, a verification code has been sent.' };
-    }
+  async verifyEmail(_dto: VerifyEmailDto) {
+    return {
+      success: true,
+      message: 'Email verification is disabled. Your account is ready to use.',
+    };
+  }
 
-    if (user.isVerified) {
-      return { message: 'This email is already verified.' };
-    }
-
-    const code = this.generateVerificationCode();
-    const expiry = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
-
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        verificationCode: code,
-        verificationCodeExpiry: expiry,
-      },
-    });
-
-    await this.notifications.sendVerificationCode(user.email, user.name, code);
-
-    return { message: 'A new verification code has been sent to your email.' };
+  async resendVerificationCode(_dto: ResendVerificationDto) {
+    return { message: 'Email verification is disabled.' };
   }
 
   async login(dto: LoginDto) {
-    const user = await this.usersService.findByEmail(dto.email);
+    const user = await this.prisma.user.findUnique({
+      where: { email: dto.email },
+    });
     if (!user) throw new UnauthorizedException('Invalid email or password');
 
     const valid = await bcrypt.compare(dto.password, user.password);
     if (!valid) throw new UnauthorizedException('Invalid email or password');
 
-    if (!user.isVerified || user.verificationStatus !== 'VERIFIED') {
+    if (user.verificationStatus === 'SUSPENDED') {
       throw new UnauthorizedException({
         statusCode: 401,
-        message: 'Please verify your email address before logging in.',
+        message: 'This account is suspended.',
         error: 'Unauthorized',
-        isVerified: false,
-        email: user.email,
       });
     }
 
-    return { token: this.signToken(user.id, user.email), user: this.sanitize(user) };
+    const authenticatedUser =
+      user.isVerified && user.verificationStatus === 'VERIFIED'
+        ? user
+        : await this.prisma.user.update({
+            where: { id: user.id },
+            data: {
+              isVerified: true,
+              verificationStatus: 'VERIFIED',
+              verificationCode: null,
+              verificationCodeExpiry: null,
+            },
+          });
+
+    return {
+      token: this.signToken(
+        authenticatedUser.id,
+        authenticatedUser.email,
+        authenticatedUser.authTokenVersion,
+      ),
+      user: this.sanitize(authenticatedUser),
+    };
+  }
+
+  async logout(userId?: string) {
+    if (userId) {
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: { authTokenVersion: { increment: 1 } },
+      });
+    }
+    return { message: 'Logged out successfully' };
   }
 
   async forgotPassword(dto: ForgotPasswordDto) {
-    const user = await this.usersService.findByEmail(dto.email);
+    const user = await this.prisma.user.findUnique({
+      where: { email: dto.email },
+    });
     if (!user) return { message: 'If this email exists, a reset link has been sent' };
 
     const token = randomUUID();
@@ -204,7 +149,12 @@ export class AuthService {
     const hashed = await bcrypt.hash(dto.password, 10);
     await this.prisma.user.update({
       where: { id: user.id },
-      data: { password: hashed, resetToken: null, resetTokenExpiry: null },
+      data: {
+        password: hashed,
+        resetToken: null,
+        resetTokenExpiry: null,
+        authTokenVersion: { increment: 1 },
+      },
     });
 
     return { message: 'Password reset successfully.' };
@@ -218,8 +168,8 @@ export class AuthService {
       verificationCode,
       verificationCodeExpiry,
       refreshToken,
+      authTokenVersion,
       deletedAt,
-      hostProfile,
       ...rest
     } = user;
     const role = (user.role || 'GUEST').toLowerCase();
@@ -232,11 +182,12 @@ export class AuthService {
       role,
       isVerified: Boolean(user.isVerified),
       verificationStatus: user.verificationStatus || (user.isVerified ? 'VERIFIED' : 'PENDING'),
-      isHostVerified: isHost ? Boolean(hostProfile?.isApproved) : false,
+      isHostVerified:
+        isHost && user.verificationStatus === 'VERIFIED',
     };
   }
 
-  signToken(sub: string, email: string): string {
-    return this.jwt.sign({ sub, email });
+  signToken(sub: string, email: string, authTokenVersion = 0): string {
+    return this.jwt.sign({ sub, email, authTokenVersion });
   }
 }

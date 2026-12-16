@@ -1,20 +1,17 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
-import { UsersModule } from '../users/users.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 import { RolesGuard } from './guards/roles.guard';
-import { SecurityLevelGuard } from './guards/security-level.guard';
 
 @Module({
   imports: [
     PassportModule,
-    forwardRef(() => UsersModule),
     NotificationsModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
@@ -25,8 +22,8 @@ import { SecurityLevelGuard } from './guards/security-level.guard';
       inject: [ConfigService],
     }),
   ],
-  providers: [AuthService, JwtStrategy, RolesGuard, SecurityLevelGuard],
+  providers: [AuthService, JwtStrategy, RolesGuard],
   controllers: [AuthController],
-  exports: [AuthService, JwtModule, PassportModule, RolesGuard, SecurityLevelGuard],
+  exports: [AuthService, JwtModule, PassportModule, RolesGuard],
 })
 export class AuthModule {}

@@ -25,14 +25,13 @@ model User {
   resetToken             String?            @unique
   resetTokenExpiry       DateTime?
   refreshToken           String?
+  authTokenVersion       Int                @default(0)
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
   deletedAt              DateTime?
   activityLogs           ActivityLog[]
   bookingsAsGuest        Booking[]          @relation("GuestBookings")
   bookingsAsHost         Booking[]          @relation("HostBookings")
-  hostApplication        HostApplication?
-  hostProfile            HostProfile?
   stayDateBlocks         StayDateBlock[]    @relation("StayDateBlockCreator")
   notifications          Notification[]
   payments               Payment[]
@@ -43,22 +42,6 @@ model User {
   reviews                Review[]
   wishlist               Wishlist?
   raisedDisputes         Dispute[]          @relation("RaisedDisputes")
-}
-
-model HostProfile {
-  id                  String   @id @default(uuid())
-  userId              String   @unique
-  businessName        String?
-  isApproved          Boolean  @default(false)
-  defaultCheckInTime  String?  @default("14:00")
-  defaultCheckOutTime String?  @default("10:00")
-  payoutMethod        String?  @default("BANK_TRANSFER")
-  payoutAccount       String?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
-  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
 }
 
 model Property {
@@ -77,8 +60,8 @@ model Property {
   draftStep       Int?                    @default(1)
   bookings        Booking[]
   experiences     Experience[]
-  recommendations ListingRecommendation[]
-  tags            ListingTag[]
+  recommendations PropertyRecommendation[]
+  tags            PropertyTag[]
   host            User                    @relation(fields: [hostId], references: [id])
   amenities       PropertyAmenity[]
   images          PropertyImage[]
@@ -119,9 +102,9 @@ model Stay {
    // Images
    images       StayImage[]
    // Metadata & Policies (bedrooms, house rules, cancellation, etc.)
-   policies        ListingPolicy[]
-   recommendations ListingRecommendation[]
-   tags            ListingTag[]
+   policies        PropertyPolicy[]
+   recommendations PropertyRecommendation[]
+   tags            PropertyTag[]
    property        Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@index([propertyId, unitType])
@@ -181,14 +164,12 @@ model Experience {
   name                 String
   experienceType       ExperienceType          @default(ADVENTURE) // ENTERTAINMENT | CULTURAL | ADVENTURE | NATURE …
   rate                 Int                     @default(0) // price per participant
-  description          String?
+  overview             String?
   meetingPoint         String?
   meetingPointAddress  String?
-  whatsNotIncluded     String[]                @default([])
-  whatToBring          String[]                @default([])
-  whatNotToBring       String[]                @default([])
-  importantInformation String[]                @default([])
-  notSuitableFor       String[]                @default([])
+  exclusions           String[]                @default([])
+  itinerary            Json?
+  additionalInfo       String[]                @default([])
   isActive             Boolean                 @default(true)
   createdAt            DateTime                @default(now())
   updatedAt            DateTime                @updatedAt
@@ -200,18 +181,18 @@ model Experience {
    // Images
    images               ExperienceImage[]
    // Metadata
-   inclusions           ExperienceInclusion[]
-   policies             ListingPolicy[]
-   recommendations      ListingRecommendation[]
-   tags                 ListingTag[]
+   inclusions           String[]                @default([])
+   policies             PropertyPolicy[]
+   recommendations      PropertyRecommendation[]
+   tags                 PropertyTag[]
    property             Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@index([propertyId, experienceType])
 }
 
-/// First-class time slot for an Experience (e.g. 10-13hrs slot, 15-17hrs slot).
-/// `maxCapacity` = max participants allowed in this specific time window.
-/// `booked` + `available` = `maxCapacity` — kept in sync by the service layer.
+/// Recurring time window for an Experience. Capacity is evaluated per slot and
+/// calendar date by aggregating ExperienceBooking rows; a slot's capacity is
+/// reusable on a different date.
 model ExperienceSlot {
   id                 String              @id @default(uuid())
   experienceId       String
@@ -266,9 +247,9 @@ model Transport {
    // Images
    images            TransportImage[]
    // Metadata
-   policies          ListingPolicy[]
-   recommendations   ListingRecommendation[]
-   tags              ListingTag[]
+   policies          PropertyPolicy[]
+   recommendations   PropertyRecommendation[]
+   tags              PropertyTag[]
    property          Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@index([propertyId, tripType])
@@ -359,15 +340,6 @@ model PropertyRule {
   @@index([propertyId])
 }
 
-
-model ExperienceInclusion {
-  id           String     @id @default(uuid())
-  experienceId String
-  item         String
-  experience   Experience @relation(fields: [experienceId], references: [id], onDelete: Cascade)
-
-  @@index([experienceId])
-}
 
 // ─────────────────────────────────────────────
 // BOOKINGS  (header + type-specific detail)
@@ -608,12 +580,12 @@ model Setting {
   updatedAt   DateTime @updatedAt
 }
 
-model ListingPolicy {
+model PropertyPolicy {
   id           String                @id @default(uuid())
   stayId       String?
   experienceId String?
   transportId  String?
-  category     ListingPolicyCategory @default(OTHER)
+  category     PropertyPolicyCategory @default(OTHER)
   title        String
   body         String
   sortOrder    Int                   @default(0)
@@ -628,7 +600,7 @@ model ListingPolicy {
   @@index([transportId])
 }
 
-model ListingTag {
+model PropertyTag {
   id           String      @id @default(uuid())
   propertyId   String?
   stayId       String?
@@ -651,7 +623,7 @@ model ListingTag {
   @@index([category, slug])
 }
 
-model ListingRecommendation {
+model PropertyRecommendation {
   id           String                 @id @default(uuid())
   propertyId   String?
   stayId       String?
@@ -723,29 +695,6 @@ model MediaAsset {
   createdAt DateTime @default(now())
 
   @@index([category])
-}
-
-model HostApplication {
-  id             String    @id @default(uuid())
-  userId         String    @unique
-  businessName   String
-  operatingSince String?
-  province       String?
-  town           String?
-  businessEmail  String?
-  businessPhone  String?
-  pacraDocs      Json?
-  ownershipDocs  Json?
-  operationDocs  Json?
-  status         String    @default("pending_review")
-  reviewerNotes  String?
-  reviewedAt     DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
-  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([status])
-  @@index([userId])
 }
 
 enum Role {
@@ -865,7 +814,7 @@ enum PolicyType {
   OTHER
 }
 
-enum ListingPolicyCategory {
+enum PropertyPolicyCategory {
   CANCELLATION
   CHECK_IN
   CHECK_OUT

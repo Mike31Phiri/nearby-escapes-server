@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Post, Res, UseGuards, HttpCode, HttpStatus, Header } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
@@ -9,6 +10,7 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
 import { ResendVerificationDto } from './dto/resend-verification.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from './guards/optional-jwt-auth.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
 import type { User } from '@prisma/client';
 
@@ -23,40 +25,43 @@ export class AuthController {
   ) {}
 
   @Post('register')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Register a new user' })
-  @ApiResponse({ status: 201, description: 'Returns user object and sets HttpOnly cookie' })
-  async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: any) {
-    const { token, user, message } = await this.authService.register(dto);
+  @ApiResponse({ status: 201, description: 'Creates an account and starts an authenticated session' })
+  async register(
+    @Body() dto: RegisterDto,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const { user, token, message } = await this.authService.register(dto);
     this.setCookie(res, token);
     return {
-      user,
       accessToken: token,
-      message: message || 'Registration successful. Welcome to Nearby Escapes!',
+      user,
+      message,
     };
   }
 
   @Post('verify-email')
+  @Throttle({ default: { limit: 5, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Verify email with 6-digit code' })
-  @ApiResponse({ status: 200, description: 'Email verified successfully' })
-  async verifyEmail(@Body() dto: VerifyEmailDto, @Res({ passthrough: true }) res: any) {
-    const result = await this.authService.verifyEmail(dto);
-    if (result.token) {
-      this.setCookie(res, result.token);
-    }
-    return result;
+  @ApiOperation({ summary: 'Legacy verification endpoint; verification is disabled' })
+  @ApiResponse({ status: 200, description: 'Verification is disabled; account use is unrestricted' })
+  async verifyEmail(@Body() dto: VerifyEmailDto) {
+    return this.authService.verifyEmail(dto);
   }
 
   @Post('resend-verification')
+  @Throttle({ default: { limit: 3, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Resend email verification code' })
-  @ApiResponse({ status: 200, description: 'Verification code resent' })
+  @ApiOperation({ summary: 'Legacy resend endpoint; verification is disabled' })
+  @ApiResponse({ status: 200, description: 'Email verification is disabled' })
   async resendVerification(@Body() dto: ResendVerificationDto) {
     return this.authService.resendVerificationCode(dto);
   }
 
   @Post('login')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Login with email and password' })
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
@@ -66,11 +71,16 @@ export class AuthController {
   }
 
   @Post('logout')
+  @UseGuards(OptionalJwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Clear session cookie' })
-  logout(@Res({ passthrough: true }) res: any) {
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  logout(
+    @CurrentUser() user: User | null,
+    @Res({ passthrough: true }) res: any,
+  ) {
     res.clearCookie(COOKIE_NAME, { path: '/' });
-    return { message: 'Logged out successfully' };
+    return this.authService.logout(user?.id);
   }
 
   @Header('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
@@ -84,6 +94,7 @@ export class AuthController {
   }
 
   @Post('forgot-password')
+  @Throttle({ default: { limit: 5, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Request a password reset email' })
   forgotPassword(@Body() dto: ForgotPasswordDto) {
@@ -91,6 +102,7 @@ export class AuthController {
   }
 
   @Post('reset-password')
+  @Throttle({ default: { limit: 5, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reset password using token from email' })
   resetPassword(@Body() dto: ResetPasswordDto) {

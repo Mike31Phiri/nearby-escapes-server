@@ -35,7 +35,11 @@ export class DpoService {
       where: { bookingRef: dto.bookingRef },
     });
     if (!booking) throw new NotFoundException('Booking not found');
-    if (booking.guestId !== user.id && user.role !== 'ADMIN') {
+    if (
+      booking.guestId !== user.id &&
+      user.role !== 'ADMIN' &&
+      user.role !== 'SUPER_ADMIN'
+    ) {
       throw new ForbiddenException(
         'Only the booking guest or an admin can initiate its payment',
       );
@@ -138,7 +142,8 @@ export class DpoService {
     if (!payment) throw new NotFoundException('Payment transaction not found');
     if (
       payment.booking.guestId !== user.id &&
-      user.role !== 'ADMIN'
+      user.role !== 'ADMIN' &&
+      user.role !== 'SUPER_ADMIN'
     ) {
       throw new ForbiddenException(
         'Only the booking guest or an admin can verify this transaction',
@@ -289,26 +294,7 @@ export class DpoService {
     tx: any,
     booking: any,
   ): Promise<void> {
-    if (booking.stayBooking && booking.stayBooking.stayInventory) {
-      await tx.stayInventory.update({
-        where: { id: booking.stayBooking.stayInventory.id },
-        data: {
-          booked: { decrement: 1 },
-          available: { increment: 1 },
-        },
-      });
-    } else if (
-      booking.experienceBooking &&
-      booking.experienceBooking.experienceSlot
-    ) {
-      await tx.experienceSlot.update({
-        where: { id: booking.experienceBooking.experienceSlot.id },
-        data: {
-          booked: { decrement: booking.experienceBooking.guests },
-          available: { increment: booking.experienceBooking.guests },
-        },
-      });
-    } else if (
+    if (
       booking.transportBooking &&
       booking.transportBooking.transportInventory
     ) {

@@ -16,14 +16,12 @@ import {
 import { DisputesService } from './disputes.service';
 import { CreateDisputeDto } from './dto/create-dispute.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { SecurityLevelGuard } from '../auth/guards/security-level.guard';
-import { SecurityLevel } from '../auth/decorators/security-level.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { User } from '@prisma/client';
 
 @ApiTags('Disputes')
 @ApiBearerAuth('access-token')
-@UseGuards(JwtAuthGuard, SecurityLevelGuard)
+@UseGuards(JwtAuthGuard)
 @Controller('disputes')
 export class DisputesController {
   constructor(private disputesService: DisputesService) {}
@@ -31,11 +29,9 @@ export class DisputesController {
   /**
    * POST /disputes
    * Authenticated user (guest or host) files a dispute on a recent booking.
-   * Security: INTERNAL — any authenticated user.
    */
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @SecurityLevel('INTERNAL')
   @ApiOperation({
     summary: 'File a dispute on a recent booking',
     description:
@@ -52,10 +48,8 @@ export class DisputesController {
   /**
    * GET /disputes/my
    * Returns the calling user's own disputes (read-only).
-   * Security: INTERNAL — any authenticated user.
    */
   @Get('my')
-  @SecurityLevel('INTERNAL')
   @ApiOperation({
     summary: "List caller's own disputes (read-only)",
     description:

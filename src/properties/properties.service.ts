@@ -7,10 +7,12 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePropertyDto } from './dto/create-property.dto';
+import { PropertiesQueryDto } from './dto/properties-query.dto';
 import {
   UpdatePropertyDto,
   UpdatePropertyPricingDto,
@@ -26,20 +28,20 @@ import {
   UpdateTransportDto,
 } from './dto/create-transport.dto';
 import {
-  CreateListingPolicyDto,
-  UpdateListingPolicyDto,
-  SetListingPoliciesDto,
-  ListingPolicyCategoryEnum,
-} from './dto/listing-policy.dto';
+  CreatePropertyPolicyDto,
+  UpdatePropertyPolicyDto,
+  SetPropertyPoliciesDto,
+  PropertyPolicyCategoryEnum,
+} from './dto/property-policy.dto';
 import {
-  CreateListingTagDto,
-  CreateListingRecommendationDto,
+  CreatePropertyTagDto,
+  CreatePropertyRecommendationDto,
   ListingFilterQueryDto,
   TagCategoryEnum,
   RecommendationAudienceEnum,
-} from './dto/listing-tag-recommendation.dto';
+} from './dto/property-tag-recommendation.dto';
 import {
-  ListingPolicyCategory,
+  PropertyPolicyCategory,
   TagCategory,
   RecommendationAudience,
   PropertyStatus,
@@ -55,6 +57,8 @@ import {
   AdjustInventoryResponseDto,
 } from './dto/create-listing-unified.dto';
 import { fullInclude, formatProperty } from './properties.mapper';
+import { UploadsService } from '../uploads/uploads.service';
+import { MalwareScannerService } from '../uploads/malware-scanner.service';
 
 export function toTagSlug(name: string): string {
   return name
@@ -115,7 +119,11 @@ function parseRecsData(
 export class PropertiesService {
   private readonly logger = new Logger(PropertiesService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly uploadsService: UploadsService,
+    private readonly malwareScanner: MalwareScannerService,
+  ) {}
 
   // ── Property (Business level) CRUD ──────────────────────────────────────────
 
@@ -157,13 +165,13 @@ export class PropertiesService {
       });
 
       if (dto.tags?.length) {
-        await tx.listingTag.createMany({
+        await tx.propertyTag.createMany({
           data: parseTagsData(dto.tags, { propertyId: p.id }),
         });
       }
 
       if (dto.recommendations?.length) {
-        await tx.listingRecommendation.createMany({
+        await tx.propertyRecommendation.createMany({
           data: parseRecsData(dto.recommendations, { propertyId: p.id }),
         });
       }
@@ -231,9 +239,8 @@ export class PropertiesService {
           propertyId,
           name: dto.name,
           description: dto.description || null,
-          rate: (dto as any).rate || (dto as any).price || 0,
-          unitType:
-            (dto as any).unitType || (dto as any).roomType || 'STANDARD_ROOM',
+          rate: dto.rate,
+          unitType: dto.unitType || 'STANDARD_ROOM',
           isActive: dto.isActive ?? true,
         },
       });
@@ -242,16 +249,16 @@ export class PropertiesService {
       await tx.stayInventory.create({
         data: {
           stayId: s.id,
-          total: (dto as any).totalUnits || (dto as any).capacity || 1,
-          available: (dto as any).totalUnits || (dto as any).capacity || 1,
+          total: dto.inventoryCount ?? 1,
+          available: dto.inventoryCount ?? 1,
           booked: 0,
         },
       });
       if (dto.policies?.length) {
-        await tx.listingPolicy.createMany({
+        await tx.propertyPolicy.createMany({
           data: dto.policies.map((p, i) => ({
             stayId: s.id,
-            category: p.category as unknown as ListingPolicyCategory,
+            category: p.category as unknown as PropertyPolicyCategory,
             title: p.title,
             body: p.body,
             sortOrder: p.sortOrder ?? i,
@@ -259,12 +266,12 @@ export class PropertiesService {
         });
       }
       if (dto.tags?.length) {
-        await tx.listingTag.createMany({
+        await tx.propertyTag.createMany({
           data: parseTagsData(dto.tags, { stayId: s.id }),
         });
       }
       if (dto.recommendations?.length) {
-        await tx.listingRecommendation.createMany({
+        await tx.propertyRecommendation.createMany({
           data: parseRecsData(dto.recommendations, { stayId: s.id }),
         });
       }
@@ -305,8 +312,8 @@ export class PropertiesService {
       data: {
         name: dto.name,
         description: dto.description,
-        rate: (dto as any).rate || (dto as any).price,
-        unitType: (dto as any).unitType || (dto as any).roomType,
+        rate: dto.rate,
+        unitType: dto.unitType,
         isActive: dto.isActive,
       },
     });
@@ -337,92 +344,74 @@ export class PropertiesService {
       );
     }
 
-    const inclusions = dto.inclusions?.length
-      ? dto.inclusions
-      : dto.whatsIncluded?.length
-        ? dto.whatsIncluded
-        : [];
-    const timeSlots = dto.timeSlots?.length
-      ? dto.timeSlots
-      : dto.slots?.length
-        ? dto.slots
-        : [];
-    const whatsNotIncluded = dto.whatsNotIncluded || dto.exclusions || [];
-    const whatToBring = dto.whatToBring || dto.whatToCarry || [];
-    const whatNotToBring = dto.whatNotToBring || [];
-    const importantInformation =
-      dto.importantInformation || dto.guidelines || [];
-    const notSuitableFor = dto.notSuitableFor || dto.suitability || [];
+    const inclusions = dto.inclusions || [];
+    const exclusions = dto.exclusions || [];
+    const additionalInfo = dto.additionalInfo || [];
+    this.assertValidExperienceSlots(dto.slots);
 
     const exp = await this.prisma.$transaction(async (tx) => {
       const e = await tx.experience.create({
         data: {
           propertyId,
           name: dto.name,
-          description: dto.description || null,
-          rate: (dto as any).rate || (dto as any).price || 0,
-          experienceType:
-            (dto as any).experienceType || (dto as any).activityType || 'OTHER',
+          overview: dto.overview || null,
+          rate: dto.rate ?? 0,
+          experienceType: dto.experienceType || 'ADVENTURE',
           meetingPoint: dto.meetingPoint || null,
           meetingPointAddress:
             dto.meetingPointAddress || dto.meetingPoint || null,
-          whatsNotIncluded,
-          whatToBring,
-          whatNotToBring,
-          importantInformation,
-          notSuitableFor,
+          exclusions,
+          itinerary: (dto.itinerary as any) ?? undefined,
+          additionalInfo,
+          inclusions,
           isActive: dto.isActive ?? true,
-          inclusions: inclusions.length
-            ? { createMany: { data: inclusions.map((item) => ({ item })) } }
-            : undefined,
         },
       });
 
-      // Create initial time slot (e.g., 10:00 - 13:00)
-      const slotTime = timeSlots[0] || '10:00 - 13:00';
-      const parts =
-        typeof slotTime === 'string' && slotTime.includes('-')
-          ? slotTime.split('-').map((s) => s.trim())
-          : ['10:00', '13:00'];
-
-      await tx.experienceSlot.create({
+      await tx.experienceSlot.createMany({
+        data: dto.slots.map((slot) => ({
+            experienceId: e.id,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            label: slot.label || `${slot.startTime} - ${slot.endTime}`,
+            maxCapacity: slot.maxCapacity,
+            available: slot.maxCapacity,
+            booked: 0,
+          })),
+      });
+      const cancellationPolicy = dto.cancellationPolicy || 'MODERATE';
+      await tx.propertyPolicy.create({
         data: {
           experienceId: e.id,
-          startTime: parts[0] || '10:00',
-          endTime: parts[1] || '13:00',
-          label:
-            typeof slotTime === 'string' ? slotTime : 'Morning Slot (10-13hrs)',
-          maxCapacity: dto.maxParticipants || 10,
-          available: dto.maxParticipants || 10,
-          booked: 0,
+          category: PropertyPolicyCategory.CANCELLATION,
+          title: `${cancellationPolicy} Cancellation Policy`,
+          body: `Standard ${cancellationPolicy.toLowerCase()} cancellation policy applies.`,
         },
       });
-      if (dto.policies?.length) {
-        await tx.listingPolicy.createMany({
-          data: dto.policies.map((p, i) => ({
-            experienceId: e.id,
-            category: p.category as unknown as ListingPolicyCategory,
-            title: p.title,
-            body: p.body,
-            sortOrder: p.sortOrder ?? i,
-          })),
-        });
-      }
       if (dto.tags?.length) {
-        await tx.listingTag.createMany({
+        await tx.propertyTag.createMany({
           data: parseTagsData(dto.tags, { experienceId: e.id }),
         });
       }
       if (dto.recommendations?.length) {
-        await tx.listingRecommendation.createMany({
+        await tx.propertyRecommendation.createMany({
           data: parseRecsData(dto.recommendations, { experienceId: e.id }),
         });
       }
       return tx.experience.findUnique({
         where: { id: e.id },
         include: {
-          slots: { orderBy: { startTime: 'asc' } },
-          inclusions: true,
+          slots: {
+            where: { deletedAt: null, isActive: true },
+            orderBy: { startTime: 'asc' },
+            select: {
+              id: true,
+              startTime: true,
+              endTime: true,
+              label: true,
+              maxCapacity: true,
+            },
+          },
           policies: { orderBy: { sortOrder: 'asc' } },
           tags: { orderBy: { createdAt: 'asc' } },
           recommendations: { orderBy: { sortOrder: 'asc' } },
@@ -437,8 +426,17 @@ export class PropertiesService {
     return this.prisma.experience.findMany({
       where: { propertyId, deletedAt: null },
       include: {
-        slots: { orderBy: { startTime: 'asc' } },
-        inclusions: true,
+        slots: {
+          where: { deletedAt: null, isActive: true },
+          orderBy: { startTime: 'asc' },
+          select: {
+            id: true,
+            startTime: true,
+            endTime: true,
+            label: true,
+            maxCapacity: true,
+          },
+        },
       },
       orderBy: { rate: 'asc' },
     });
@@ -456,61 +454,126 @@ export class PropertiesService {
     });
     if (!exp) throw new NotFoundException('Experience unit not found');
 
-    const { timeSlots, inclusions, ...data } = dto;
+    const { slots, ...data } = dto;
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (timeSlots) {
-        await tx.experienceSlot.deleteMany({ where: { experienceId } });
-        if (timeSlots.length) {
-          await tx.experienceSlot.createMany({
-            data: timeSlots.map((slotTime) => {
-              const parts =
-                typeof slotTime === 'string' && slotTime.includes('-')
-                  ? slotTime.split('-').map((s) => s.trim())
-                  : [slotTime, '13:00'];
-              return {
-                experienceId,
-                startTime: parts[0] || '10:00',
-                endTime: parts[1] || '13:00',
-                label:
-                  typeof slotTime === 'string'
-                    ? slotTime
-                    : 'Morning Slot (10-13hrs)',
-                maxCapacity: (data as any).maxParticipants || 10,
-                available: (data as any).maxParticipants || 10,
-                booked: 0,
-              };
-            }),
-          });
+      if (slots) {
+        this.assertValidExperienceSlots(slots);
+        const now = new Date();
+        await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"
+          FROM "ExperienceSlot"
+          WHERE "experienceId" = ${experienceId}
+            AND "isActive" = true
+            AND "deletedAt" IS NULL
+          ORDER BY "id"
+          FOR UPDATE
+        `;
+        const todayStart = new Date(
+          `${new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Africa/Lusaka',
+          }).format(now)}T00:00:00.000Z`,
+        );
+        const futureBookings = await tx.experienceBooking.count({
+          where: {
+            experienceId,
+            date: { gte: todayStart },
+            booking: {
+              OR: [
+                { status: { in: ['CONFIRMED', 'CHECKED_IN'] } },
+                { status: 'PENDING', expiresAt: { gt: now } },
+              ],
+            },
+          },
+        });
+        if (futureBookings > 0) {
+          throw new ConflictException(
+            'Experience slots cannot be replaced while future bookings exist.',
+          );
         }
+        await tx.experienceSlot.updateMany({
+          where: { experienceId, deletedAt: null },
+          data: { deletedAt: now, isActive: false },
+        });
+        await tx.experienceSlot.createMany({
+          data: slots.map((slot) => ({
+            experienceId,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            label: slot.label || `${slot.startTime} - ${slot.endTime}`,
+            maxCapacity: slot.maxCapacity,
+            available: slot.maxCapacity,
+            booked: 0,
+          })),
+        });
       }
-      if (inclusions) {
-        await tx.experienceInclusion.deleteMany({ where: { experienceId } });
-        if (inclusions.length) {
-          await tx.experienceInclusion.createMany({
-            data: inclusions.map((item) => ({ experienceId, item })),
-          });
-        }
+      if (data.cancellationPolicy !== undefined) {
+        await tx.propertyPolicy.deleteMany({
+          where: { experienceId, category: PropertyPolicyCategory.CANCELLATION },
+        });
+        await tx.propertyPolicy.create({
+          data: {
+            experienceId,
+            category: PropertyPolicyCategory.CANCELLATION,
+            title: `${data.cancellationPolicy} Cancellation Policy`,
+            body: `Standard ${data.cancellationPolicy.toLowerCase()} cancellation policy applies.`,
+          },
+        });
       }
       return tx.experience.update({
         where: { id: experienceId },
         data: {
-          name: (data as any).name,
-          description: (data as any).description,
-          rate: (data as any).rate || (data as any).price,
-          experienceType:
-            (data as any).experienceType || (data as any).activityType,
-          meetingPoint: (data as any).meetingPoint,
-          isActive: (data as any).isActive,
+          name: data.name,
+          overview: data.overview,
+          rate: data.rate,
+          experienceType: data.experienceType,
+          inclusions: data.inclusions,
+          meetingPoint: data.meetingPoint,
+          meetingPointAddress: data.meetingPointAddress,
+          exclusions: data.exclusions,
+          itinerary: (data.itinerary as any) ?? undefined,
+          additionalInfo: data.additionalInfo,
+          isActive: data.isActive,
         },
         include: {
-          slots: { orderBy: { startTime: 'asc' } },
-          inclusions: true,
+          slots: {
+            where: { deletedAt: null, isActive: true },
+            orderBy: { startTime: 'asc' },
+            select: {
+              id: true,
+              startTime: true,
+              endTime: true,
+              label: true,
+              maxCapacity: true,
+            },
+          },
         },
       });
     });
 
     return { propertyId, experience: updated };
+  }
+
+  private assertValidExperienceSlots(
+    slots: Array<{ startTime: string; endTime: string; maxCapacity: number }>,
+  ) {
+    if (!Array.isArray(slots) || slots.length === 0) {
+      throw new BadRequestException('At least one experience slot is required.');
+    }
+    for (const slot of slots) {
+      if (
+        !slot ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime) ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.endTime) ||
+        slot.startTime >= slot.endTime ||
+        !Number.isInteger(slot.maxCapacity) ||
+        slot.maxCapacity < 1
+      ) {
+        throw new BadRequestException(
+          'Each experience slot needs a valid start and end time and a positive whole-number capacity.',
+        );
+      }
+    }
   }
 
   async removeExperience(
@@ -548,11 +611,15 @@ export class PropertiesService {
           description: dto.description || null,
           from: dto.from || null,
           to: dto.to || null,
-          rentalType: (dto as any).rentalType || null,
-          routeType: (dto as any).routeType || null,
+          rentalType: dto.rentalType || null,
+          routeType: dto.routeType || null,
           vehicleType: dto.vehicleType || null,
-          rate: (dto as any).rate || (dto as any).pricePerSeat || 0,
-          tripType: (dto as any).tripType || 'ONE_WAY',
+          rate: dto.rate ?? 0,
+          tripType: dto.tripType || 'ONE_WAY',
+          returnFrom: dto.returnFrom || null,
+          returnTo: dto.returnTo || null,
+          departureTime: dto.departureTime || null,
+          returnTime: dto.returnTime || null,
           isActive: dto.isActive ?? true,
         },
       });
@@ -567,10 +634,10 @@ export class PropertiesService {
         },
       });
       if (dto.policies?.length) {
-        await tx.listingPolicy.createMany({
+        await tx.propertyPolicy.createMany({
           data: dto.policies.map((p, i) => ({
             transportId: t.id,
-            category: p.category as unknown as ListingPolicyCategory,
+            category: p.category as unknown as PropertyPolicyCategory,
             title: p.title,
             body: p.body,
             sortOrder: p.sortOrder ?? i,
@@ -578,12 +645,12 @@ export class PropertiesService {
         });
       }
       if (dto.tags?.length) {
-        await tx.listingTag.createMany({
+        await tx.propertyTag.createMany({
           data: parseTagsData(dto.tags, { transportId: t.id }),
         });
       }
       if (dto.recommendations?.length) {
-        await tx.listingRecommendation.createMany({
+        await tx.propertyRecommendation.createMany({
           data: parseRecsData(dto.recommendations, { transportId: t.id }),
         });
       }
@@ -627,9 +694,14 @@ export class PropertiesService {
         from: dto.from,
         to: dto.to,
         vehicleType: dto.vehicleType,
-        rentalType: (dto as any).rentalType,
-        routeType: (dto as any).routeType,
-        rate: (dto as any).rate || (dto as any).pricePerSeat,
+        rentalType: dto.rentalType,
+        routeType: dto.routeType,
+        tripType: dto.tripType,
+        returnFrom: dto.returnFrom,
+        returnTo: dto.returnTo,
+        departureTime: dto.departureTime,
+        returnTime: dto.returnTime,
+        rate: dto.rate,
         isActive: dto.isActive,
       },
     });
@@ -679,6 +751,35 @@ export class PropertiesService {
       id,
       images: images.map((img) => ({ url: img.url, sortOrder: img.sortOrder })),
     };
+  }
+
+  async uploadPropertyImages(
+    id: string,
+    hostId: string,
+    files: Express.Multer.File[],
+  ) {
+    if (!files?.length) {
+      throw new BadRequestException('At least one image file is required');
+    }
+
+    await this.assertOwnership(id, hostId);
+    for (const file of files) {
+      this.malwareScanner.validateBuffer(
+        file.buffer,
+        file.mimetype,
+        file.originalname,
+      );
+    }
+
+    const urls = await this.uploadsService.uploadFiles(
+      files.map(({ buffer, originalname, mimetype }) => ({
+        buffer,
+        originalname,
+        mimetype,
+      })),
+      `properties/${id}`,
+    );
+    return this.addImages(id, hostId, urls);
   }
 
   async removeImage(id: string, hostId: string, imageUrl: string) {
@@ -739,6 +840,119 @@ export class PropertiesService {
       orderBy: { createdAt: 'desc' },
     });
     return properties.map((p) => formatProperty(p));
+  }
+
+  async searchProperties(query: PropertiesQueryDto) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 12));
+    const skip = (page - 1) * limit;
+    const where: any = { status: PropertyStatus.ACTIVE, deletedAt: null };
+
+    const type = query.vertical || query.type;
+    if (type && type !== 'all') {
+      where.type = type.toUpperCase();
+    }
+
+    const searchTerms: any[] = [];
+    if (query.q) {
+      searchTerms.push(
+        { name: { contains: query.q, mode: 'insensitive' } },
+        { description: { contains: query.q, mode: 'insensitive' } },
+        { location: { contains: query.q, mode: 'insensitive' } },
+      );
+    }
+    if (query.city) {
+      searchTerms.push({
+        location: { contains: query.city, mode: 'insensitive' },
+      });
+    }
+    if (query.province) {
+      searchTerms.push({
+        location: { contains: query.province, mode: 'insensitive' },
+      });
+    }
+    if (query.location && !query.q && !query.city && !query.province) {
+      searchTerms.push({
+        location: { contains: query.location, mode: 'insensitive' },
+      });
+    }
+    if (searchTerms.length) where.OR = searchTerms;
+
+    if (query.from || query.to) {
+      where.transports = {
+        some: {
+          isActive: true,
+          deletedAt: null,
+          ...(query.from
+            ? { from: { contains: query.from, mode: 'insensitive' } }
+            : {}),
+          ...(query.to
+            ? { to: { contains: query.to, mode: 'insensitive' } }
+            : {}),
+        },
+      };
+    }
+
+    if (query.amenities) {
+      const amenityNames = query.amenities
+        .split(',')
+        .map((amenity) => amenity.trim())
+        .filter(Boolean);
+      if (amenityNames.length) {
+        where.amenities = {
+          some: { name: { in: amenityNames, mode: 'insensitive' } },
+        };
+      }
+    }
+
+    if (query.guests || query.bedrooms) {
+      where.stays = {
+        some: { isActive: true, deletedAt: null },
+      };
+    }
+
+    const [properties, total] = await Promise.all([
+      this.prisma.property.findMany({
+        where,
+        skip,
+        take: limit,
+        include: fullInclude,
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.property.count({ where }),
+    ]);
+
+    let data = properties.map((property) => formatProperty(property));
+    const minPrice =
+      query.minPriceNgwee ?? query.minPrice;
+    const maxPrice =
+      query.maxPriceNgwee ?? query.maxPrice;
+    if (minPrice !== undefined) {
+      data = data.filter((property) => property.price >= minPrice);
+    }
+    if (maxPrice !== undefined) {
+      data = data.filter((property) => property.price <= maxPrice);
+    }
+
+    if (query.sort === 'price_asc') {
+      data.sort((a, b) => a.price - b.price);
+    } else if (query.sort === 'price_desc') {
+      data.sort((a, b) => b.price - a.price);
+    } else if (query.sort === 'rating') {
+      data.sort((a, b) => b.rating - a.rating);
+    } else if (query.sort === 'popular') {
+      data.sort((a, b) => b.reviewCount - a.reviewCount);
+    }
+
+    return {
+      data,
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
   }
 
   /** Get all draft listings for a host so they can finish up later. */
@@ -928,9 +1142,9 @@ export class PropertiesService {
 
       // 5. Tags (if submitted in this step)
       if (payload.tags && Array.isArray(payload.tags)) {
-        await tx.listingTag.deleteMany({ where: { propertyId } });
+        await tx.propertyTag.deleteMany({ where: { propertyId } });
         if (payload.tags.length > 0) {
-          await tx.listingTag.createMany({
+          await tx.propertyTag.createMany({
             data: parseTagsData(payload.tags, { propertyId }),
           });
         }
@@ -938,9 +1152,9 @@ export class PropertiesService {
 
       // 6. Recommendations (if submitted in this step)
       if (payload.recommendations && Array.isArray(payload.recommendations)) {
-        await tx.listingRecommendation.deleteMany({ where: { propertyId } });
+        await tx.propertyRecommendation.deleteMany({ where: { propertyId } });
         if (payload.recommendations.length > 0) {
-          await tx.listingRecommendation.createMany({
+          await tx.propertyRecommendation.createMany({
             data: parseRecsData(payload.recommendations, { propertyId }),
           });
         }
@@ -958,8 +1172,8 @@ export class PropertiesService {
               data: {
                 name: s.name ?? undefined,
                 description: s.description ?? undefined,
-                rate: (s.rate !== undefined ? s.rate : s.price) ?? undefined,
-                unitType: s.unitType ?? s.roomType ?? undefined,
+                rate: s.rate ?? undefined,
+                unitType: s.unitType ?? undefined,
               },
             });
           } else if (s.name) {
@@ -968,15 +1182,15 @@ export class PropertiesService {
                 propertyId,
                 name: s.name,
                 description: s.description || null,
-                rate: (s.rate !== undefined ? s.rate : s.price) || 0,
-                unitType: s.unitType || s.roomType || 'STANDARD_ROOM',
+                rate: s.rate || 0,
+                unitType: s.unitType || 'STANDARD_ROOM',
               },
             });
             await tx.stayInventory.create({
               data: {
                 stayId: createdStay.id,
-                total: s.totalUnits || s.capacity || 1,
-                available: s.totalUnits || s.capacity || 1,
+                total: s.inventoryCount || 1,
+                available: s.inventoryCount || 1,
                 booked: 0,
               },
             });
@@ -999,33 +1213,49 @@ export class PropertiesService {
               where: { id: primaryExpId },
               data: {
                 name: e.name ?? undefined,
-                description: e.description ?? undefined,
-                rate: (e.rate !== undefined ? e.rate : e.price) ?? undefined,
-                experienceType: e.experienceType ?? e.activityType ?? undefined,
+                overview: e.overview ?? undefined,
+                rate: e.rate ?? undefined,
+                experienceType: e.experienceType ?? undefined,
                 meetingPoint: e.meetingPoint ?? undefined,
+                meetingPointAddress: e.meetingPointAddress ?? undefined,
+                inclusions: e.inclusions ?? undefined,
+                exclusions: e.exclusions ?? undefined,
+                itinerary: e.itinerary ?? undefined,
+                additionalInfo: e.additionalInfo ?? undefined,
               },
             });
           } else if (e.name) {
+            if (!Array.isArray(e.slots) || e.slots.length === 0) {
+              throw new BadRequestException(
+                'At least one experience slot with a capacity is required.',
+              );
+            }
+            this.assertValidExperienceSlots(e.slots);
             const createdExp = await tx.experience.create({
               data: {
                 propertyId,
                 name: e.name,
-                description: e.description || null,
-                rate: (e.rate !== undefined ? e.rate : e.price) || 0,
-                experienceType: e.experienceType || e.activityType || 'OTHER',
+                overview: e.overview || null,
+                rate: e.rate || 0,
+                experienceType: e.experienceType || 'ADVENTURE',
                 meetingPoint: e.meetingPoint || null,
+                meetingPointAddress: e.meetingPointAddress || null,
+                inclusions: e.inclusions || [],
+                exclusions: e.exclusions || [],
+                itinerary: e.itinerary || undefined,
+                additionalInfo: e.additionalInfo || [],
               },
             });
-            await tx.experienceSlot.create({
-              data: {
+            await tx.experienceSlot.createMany({
+              data: e.slots.map((slot: any) => ({
                 experienceId: createdExp.id,
-                startTime: '10:00',
-                endTime: '13:00',
-                label: 'Morning Slot (10-13hrs)',
-                maxCapacity: e.maxParticipants || 10,
-                available: e.maxParticipants || 10,
+                startTime: slot.startTime,
+                endTime: slot.endTime,
+                label: slot.label || `${slot.startTime} - ${slot.endTime}`,
+                maxCapacity: slot.maxCapacity,
+                available: slot.maxCapacity,
                 booked: 0,
-              },
+              })),
             });
             primaryExpId = createdExp.id;
           }
@@ -1050,10 +1280,14 @@ export class PropertiesService {
                 from: t.from ?? undefined,
                 to: t.to ?? undefined,
                 vehicleType: t.vehicleType ?? undefined,
-                rate:
-                  (t.rate !== undefined ? t.rate : t.pricePerSeat) ?? undefined,
+                rate: t.rate ?? undefined,
                 rentalType: t.rentalType ?? undefined,
                 routeType: t.routeType ?? undefined,
+                tripType: t.tripType ?? undefined,
+                returnFrom: t.returnFrom ?? undefined,
+                returnTo: t.returnTo ?? undefined,
+                departureTime: t.departureTime ?? undefined,
+                returnTime: t.returnTime ?? undefined,
               },
             });
           } else if (t.name) {
@@ -1065,9 +1299,14 @@ export class PropertiesService {
                 from: t.from || null,
                 to: t.to || null,
                 vehicleType: t.vehicleType || null,
-                rate: (t.rate !== undefined ? t.rate : t.pricePerSeat) || 0,
+                rate: t.rate || 0,
                 rentalType: t.rentalType || null,
                 routeType: t.routeType || null,
+                tripType: t.tripType || 'ONE_WAY',
+                returnFrom: t.returnFrom || null,
+                returnTo: t.returnTo || null,
+                departureTime: t.departureTime || null,
+                returnTime: t.returnTime || null,
               },
             });
             await tx.transportInventory.create({
@@ -1083,18 +1322,18 @@ export class PropertiesService {
         }
       }
 
-      // 10. Listing Policies (if submitted in this step)
+      // 10. Property Policies (if submitted in this step)
       if (payload.policies && Array.isArray(payload.policies)) {
         const targetStayId = primaryStayId || property.stays?.[0]?.id;
         const targetExpId = primaryExpId || property.experiences?.[0]?.id;
         const targetTransId = primaryTransId || property.transports?.[0]?.id;
 
         if (targetStayId) {
-          await tx.listingPolicy.deleteMany({
+          await tx.propertyPolicy.deleteMany({
             where: { stayId: targetStayId },
           });
           if (payload.policies.length > 0) {
-            await tx.listingPolicy.createMany({
+            await tx.propertyPolicy.createMany({
               data: payload.policies.map((p: any, i: number) => ({
                 stayId: targetStayId,
                 category: p.category || 'OTHER',
@@ -1105,11 +1344,11 @@ export class PropertiesService {
             });
           }
         } else if (targetExpId) {
-          await tx.listingPolicy.deleteMany({
+          await tx.propertyPolicy.deleteMany({
             where: { experienceId: targetExpId },
           });
           if (payload.policies.length > 0) {
-            await tx.listingPolicy.createMany({
+            await tx.propertyPolicy.createMany({
               data: payload.policies.map((p: any, i: number) => ({
                 experienceId: targetExpId,
                 category: p.category || 'OTHER',
@@ -1120,11 +1359,11 @@ export class PropertiesService {
             });
           }
         } else if (targetTransId) {
-          await tx.listingPolicy.deleteMany({
+          await tx.propertyPolicy.deleteMany({
             where: { transportId: targetTransId },
           });
           if (payload.policies.length > 0) {
-            await tx.listingPolicy.createMany({
+            await tx.propertyPolicy.createMany({
               data: payload.policies.map((p: any, i: number) => ({
                 transportId: targetTransId,
                 category: p.category || 'OTHER',
@@ -1167,24 +1406,12 @@ export class PropertiesService {
       where: { id: userId },
       select: { role: true },
     });
-    return user?.role === 'ADMIN';
+    return user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
   }
 
   private async assertOwnership(id: string, hostId: string) {
     const property = await this.prisma.property.findUnique({
       where: { id },
-      include: {
-        host: {
-          select: {
-            hostProfile: {
-              select: {
-                defaultCheckInTime: true,
-                defaultCheckOutTime: true,
-              },
-            },
-          },
-        },
-      },
     });
     if (!property || property.deletedAt)
       throw new NotFoundException('Property not found');
@@ -1215,15 +1442,15 @@ export class PropertiesService {
     }
   }
 
-  // ── Listing Policies ────────────────────────────────────────────────────────
+  // ── Property Policies ────────────────────────────────────────────────────────
   // Host-authored policies scoped to a specific Stay / Experience / Transport unit.
 
   /** Return all policies for a specific unit (public — visible on listing detail). */
-  async getListingPolicies(
+  async getUnitPolicies(
     unitType: 'stay' | 'experience' | 'transport',
     unitId: string,
   ) {
-    return this.prisma.listingPolicy.findMany({
+    return this.prisma.propertyPolicy.findMany({
       where: {
         ...(unitType === 'stay' ? { stayId: unitId } : {}),
         ...(unitType === 'experience' ? { experienceId: unitId } : {}),
@@ -1234,19 +1461,19 @@ export class PropertiesService {
   }
 
   /** Add a single policy to a unit. */
-  async addListingPolicy(
+  async addUnitPolicy(
     unitType: 'stay' | 'experience' | 'transport',
     unitId: string,
     hostId: string,
-    dto: CreateListingPolicyDto,
+    dto: CreatePropertyPolicyDto,
   ) {
     await this._assertUnitOwnership(unitType, unitId, hostId);
-    return this.prisma.listingPolicy.create({
+    return this.prisma.propertyPolicy.create({
       data: {
         ...(unitType === 'stay' ? { stayId: unitId } : {}),
         ...(unitType === 'experience' ? { experienceId: unitId } : {}),
         ...(unitType === 'transport' ? { transportId: unitId } : {}),
-        category: dto.category as unknown as ListingPolicyCategory,
+        category: dto.category as unknown as PropertyPolicyCategory,
         title: dto.title,
         body: dto.body,
         sortOrder: dto.sortOrder ?? 0,
@@ -1258,11 +1485,11 @@ export class PropertiesService {
    * Bulk-replace all policies for a unit.
    * Deletes existing and inserts new set atomically.
    */
-  async setListingPolicies(
+  async setUnitPolicies(
     unitType: 'stay' | 'experience' | 'transport',
     unitId: string,
     hostId: string,
-    dto: SetListingPoliciesDto,
+    dto: SetPropertyPoliciesDto,
   ) {
     await this._assertUnitOwnership(unitType, unitId, hostId);
 
@@ -1273,12 +1500,12 @@ export class PropertiesService {
     };
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.listingPolicy.deleteMany({ where: whereClause });
+      await tx.propertyPolicy.deleteMany({ where: whereClause });
       if (dto.policies.length > 0) {
-        await tx.listingPolicy.createMany({
+        await tx.propertyPolicy.createMany({
           data: dto.policies.map((p, i) => ({
             ...whereClause,
-            category: p.category as unknown as ListingPolicyCategory,
+            category: p.category as unknown as PropertyPolicyCategory,
             title: p.title,
             body: p.body,
             sortOrder: p.sortOrder ?? i,
@@ -1287,19 +1514,19 @@ export class PropertiesService {
       }
     });
 
-    return this.getListingPolicies(unitType, unitId);
+    return this.getUnitPolicies(unitType, unitId);
   }
 
-  /** Update a single listing policy. */
-  async updateListingPolicy(
+  /** Update a single property policy. */
+  async updateUnitPolicy(
     policyId: string,
     hostId: string,
-    dto: UpdateListingPolicyDto,
+    dto: UpdatePropertyPolicyDto,
   ) {
-    const policy = await this.prisma.listingPolicy.findUnique({
+    const policy = await this.prisma.propertyPolicy.findUnique({
       where: { id: policyId },
     });
-    if (!policy) throw new NotFoundException('Listing policy not found');
+    if (!policy) throw new NotFoundException('Property policy not found');
 
     // Verify ownership through the linked unit
     if (policy.stayId)
@@ -1313,11 +1540,11 @@ export class PropertiesService {
     if (policy.transportId)
       await this._assertUnitOwnership('transport', policy.transportId, hostId);
 
-    return this.prisma.listingPolicy.update({
+    return this.prisma.propertyPolicy.update({
       where: { id: policyId },
       data: {
         ...(dto.category !== undefined
-          ? { category: dto.category as unknown as ListingPolicyCategory }
+          ? { category: dto.category as unknown as PropertyPolicyCategory }
           : {}),
         ...(dto.title !== undefined ? { title: dto.title } : {}),
         ...(dto.body !== undefined ? { body: dto.body } : {}),
@@ -1326,12 +1553,12 @@ export class PropertiesService {
     });
   }
 
-  /** Remove a single listing policy. */
-  async removeListingPolicy(policyId: string, hostId: string) {
-    const policy = await this.prisma.listingPolicy.findUnique({
+  /** Remove a single property policy. */
+  async removeUnitPolicy(policyId: string, hostId: string) {
+    const policy = await this.prisma.propertyPolicy.findUnique({
       where: { id: policyId },
     });
-    if (!policy) throw new NotFoundException('Listing policy not found');
+    if (!policy) throw new NotFoundException('Property policy not found');
 
     if (policy.stayId)
       await this._assertUnitOwnership('stay', policy.stayId, hostId);
@@ -1344,7 +1571,7 @@ export class PropertiesService {
     if (policy.transportId)
       await this._assertUnitOwnership('transport', policy.transportId, hostId);
 
-    await this.prisma.listingPolicy.delete({ where: { id: policyId } });
+    await this.prisma.propertyPolicy.delete({ where: { id: policyId } });
     return { id: policyId, deleted: true };
   }
 
@@ -1388,7 +1615,7 @@ export class PropertiesService {
     }
   }
 
-  // ── Listing Tags Management ──────────────────────────────────────────────────
+  // ── Property Tags Management ──────────────────────────────────────────────────
 
   private _getTagTargetClause(
     targetType: 'property' | 'stay' | 'experience' | 'transport',
@@ -1411,7 +1638,7 @@ export class PropertiesService {
     targetId: string,
   ) {
     const where = this._getTagTargetClause(targetType, targetId);
-    return this.prisma.listingTag.findMany({
+    return this.prisma.propertyTag.findMany({
       where,
       orderBy: { createdAt: 'asc' },
     });
@@ -1421,7 +1648,7 @@ export class PropertiesService {
     targetType: 'property' | 'stay' | 'experience' | 'transport',
     targetId: string,
     hostId: string,
-    tags: (string | CreateListingTagDto)[],
+    tags: (string | CreatePropertyTagDto)[],
   ) {
     if (targetType === 'property') {
       await this.assertOwnership(targetId, hostId);
@@ -1432,9 +1659,9 @@ export class PropertiesService {
     const foreignKey = this._getTagTargetClause(targetType, targetId);
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.listingTag.deleteMany({ where: foreignKey });
+      await tx.propertyTag.deleteMany({ where: foreignKey });
       if (tags.length > 0) {
-        await tx.listingTag.createMany({
+        await tx.propertyTag.createMany({
           data: parseTagsData(tags, foreignKey),
         });
       }
@@ -1447,7 +1674,7 @@ export class PropertiesService {
     targetType: 'property' | 'stay' | 'experience' | 'transport',
     targetId: string,
     hostId: string,
-    dto: CreateListingTagDto,
+    dto: CreatePropertyTagDto,
   ) {
     if (targetType === 'property') {
       await this.assertOwnership(targetId, hostId);
@@ -1458,7 +1685,7 @@ export class PropertiesService {
     const foreignKey = this._getTagTargetClause(targetType, targetId);
     const slug = toTagSlug(dto.name);
 
-    return this.prisma.listingTag.create({
+    return this.prisma.propertyTag.create({
       data: {
         ...foreignKey,
         name: dto.name.trim(),
@@ -1470,7 +1697,7 @@ export class PropertiesService {
   }
 
   async removeTag(tagId: string, hostId: string) {
-    const tag = await this.prisma.listingTag.findUnique({
+    const tag = await this.prisma.propertyTag.findUnique({
       where: { id: tagId },
       include: {
         property: { select: { hostId: true } },
@@ -1494,18 +1721,18 @@ export class PropertiesService {
       );
     }
 
-    await this.prisma.listingTag.delete({ where: { id: tagId } });
+    await this.prisma.propertyTag.delete({ where: { id: tagId } });
     return { id: tagId, deleted: true };
   }
 
-  // ── Listing Recommendations Management ──────────────────────────────────────
+  // ── Property Recommendations Management ──────────────────────────────────────
 
   async getRecommendations(
     targetType: 'property' | 'stay' | 'experience' | 'transport',
     targetId: string,
   ) {
     const where = this._getTagTargetClause(targetType, targetId);
-    return this.prisma.listingRecommendation.findMany({
+    return this.prisma.propertyRecommendation.findMany({
       where,
       orderBy: { sortOrder: 'asc' },
     });
@@ -1515,7 +1742,7 @@ export class PropertiesService {
     targetType: 'property' | 'stay' | 'experience' | 'transport',
     targetId: string,
     hostId: string,
-    dtos: CreateListingRecommendationDto[],
+    dtos: CreatePropertyRecommendationDto[],
   ) {
     if (targetType === 'property') {
       await this.assertOwnership(targetId, hostId);
@@ -1526,9 +1753,9 @@ export class PropertiesService {
     const foreignKey = this._getTagTargetClause(targetType, targetId);
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.listingRecommendation.deleteMany({ where: foreignKey });
+      await tx.propertyRecommendation.deleteMany({ where: foreignKey });
       if (dtos.length > 0) {
-        await tx.listingRecommendation.createMany({
+        await tx.propertyRecommendation.createMany({
           data: parseRecsData(dtos, foreignKey),
         });
       }
@@ -1541,7 +1768,7 @@ export class PropertiesService {
     targetType: 'property' | 'stay' | 'experience' | 'transport',
     targetId: string,
     hostId: string,
-    dto: CreateListingRecommendationDto,
+    dto: CreatePropertyRecommendationDto,
   ) {
     if (targetType === 'property') {
       await this.assertOwnership(targetId, hostId);
@@ -1551,7 +1778,7 @@ export class PropertiesService {
 
     const foreignKey = this._getTagTargetClause(targetType, targetId);
 
-    return this.prisma.listingRecommendation.create({
+    return this.prisma.propertyRecommendation.create({
       data: {
         ...foreignKey,
         audience: (dto.audience ||
@@ -1565,7 +1792,7 @@ export class PropertiesService {
   }
 
   async removeRecommendation(recId: string, hostId: string) {
-    const rec = await this.prisma.listingRecommendation.findUnique({
+    const rec = await this.prisma.propertyRecommendation.findUnique({
       where: { id: recId },
       include: {
         property: { select: { hostId: true } },
@@ -1589,14 +1816,14 @@ export class PropertiesService {
       );
     }
 
-    await this.prisma.listingRecommendation.delete({ where: { id: recId } });
+    await this.prisma.propertyRecommendation.delete({ where: { id: recId } });
     return { id: recId, deleted: true };
   }
 
   // ── Discovery: Grouped Available Tags for Search & Filter Chips ──────────────
 
   async getAllAvailableTags() {
-    const tags = await this.prisma.listingTag.findMany({
+    const tags = await this.prisma.propertyTag.findMany({
       where: {
         OR: [
           { property: { status: PropertyStatus.ACTIVE, deletedAt: null } },
@@ -1878,6 +2105,17 @@ export class PropertiesService {
             longitude: dto.longitude,
             inventoryCount:
               dto.inventoryCount || dto.stayDetails?.inventoryCount || 1,
+            ...(dto.stayDetails
+              ? {
+                  policies: {
+                    schedule: {
+                      checkInFrom: dto.stayDetails.checkInFrom || '14:00',
+                      checkInUntil: dto.stayDetails.checkInUntil || '21:00',
+                      checkOutBefore: dto.stayDetails.checkOutBefore || '10:30',
+                    },
+                  },
+                }
+              : {}),
           },
         },
       });
@@ -1994,7 +2232,7 @@ export class PropertiesService {
             },
           });
 
-          await tx.listingPolicy.create({
+          await tx.propertyPolicy.create({
             data: {
               stayId: stay.id,
               category: 'CANCELLATION',
@@ -2005,134 +2243,66 @@ export class PropertiesService {
         }
       } else if (propertyType === 'EXPERIENCE') {
         const expDetails = dto.experienceDetails;
-        const meetingPoint =
-          expDetails?.meetingPoint || dto.meetingPoint || fullLocation;
+        const experienceCancellationPolicy =
+          expDetails?.cancellationPolicy || cancellationPolicy;
+        const meetingPoint = expDetails?.meetingPoint || fullLocation;
         const meetingPointAddress =
           expDetails?.meetingPointAddress ||
-          dto.meetingPointAddress ||
           meetingPoint;
-        const whatsIncluded =
-          expDetails?.whatsIncluded ||
-          expDetails?.inclusions ||
-          dto.whatsIncluded ||
-          dto.inclusions ||
-          [];
-        const whatsNotIncluded =
-          expDetails?.whatsNotIncluded ||
-          expDetails?.exclusions ||
-          dto.whatsNotIncluded ||
-          dto.exclusions ||
-          [];
-        const whatToBring =
-          expDetails?.whatToBring ||
-          expDetails?.whatToCarry ||
-          dto.whatToBring ||
-          dto.whatToCarry ||
-          [];
-        const whatNotToBring =
-          expDetails?.whatNotToBring || dto.whatNotToBring || [];
-        const importantInformation =
-          expDetails?.importantInformation ||
-          expDetails?.guidelines ||
-          dto.importantInformation ||
-          dto.guidelines ||
-          [];
-        const notSuitableFor =
-          expDetails?.notSuitableFor ||
-          expDetails?.suitability ||
-          dto.notSuitableFor ||
-          dto.suitability ||
-          [];
-        const itinerary = expDetails?.itinerary || dto.itinerary || null;
-        const rawSlots =
-          expDetails?.slots ||
-          expDetails?.timeSlots ||
-          dto.slots ||
-          dto.timeSlots ||
-          [];
+        const inclusions = expDetails?.inclusions || [];
+        const exclusions = expDetails?.exclusions || [];
+        const additionalInfo = expDetails?.additionalInfo || [];
+        const itinerary = expDetails?.itinerary || null;
+        const rawSlots = expDetails?.slots || [];
+        if (rawSlots.length === 0) {
+          throw new BadRequestException(
+            'At least one experience slot with a capacity is required.',
+          );
+        }
+        this.assertValidExperienceSlots(rawSlots);
 
         const exp = await tx.experience.create({
           data: {
             propertyId: prop.id,
             name: dto.title,
-            description: dto.description,
+            overview: expDetails?.overview || dto.description,
             rate: dto.pricePerUnitNgwee,
             experienceType: (
-              expDetails?.activityType ||
-              expDetails?.subtype ||
-              dto.subtype ||
-              'OTHER'
+              expDetails?.experienceType ||
+              'ADVENTURE'
             )
               .toUpperCase()
               .replace(/\s+/g, '_') as any,
             meetingPoint,
             meetingPointAddress,
-            whatsNotIncluded,
-            whatToBring,
-            whatNotToBring,
-            importantInformation,
-            notSuitableFor,
+            inclusions,
+            exclusions,
+            itinerary: (itinerary as any) ?? undefined,
+            additionalInfo,
             isActive: true,
           },
         });
 
-        await tx.experienceSlot.create({
-          data: {
+        await tx.experienceSlot.createMany({
+          data: rawSlots.map((slot) => ({
             experienceId: exp.id,
-            startTime: '10:00',
-            endTime: '13:00',
-            label: 'Morning Slot (10-13hrs)',
-            maxCapacity: expDetails?.maxParticipants || 10,
-            available: expDetails?.maxParticipants || 10,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            label: slot.label || `${slot.startTime} - ${slot.endTime}`,
+            maxCapacity: slot.maxCapacity,
+            available: slot.maxCapacity,
             booked: 0,
-          },
+          })),
         });
 
-        if (whatsIncluded && whatsIncluded.length > 0) {
-          await tx.experienceInclusion.createMany({
-            data: whatsIncluded.map((item) => ({
-              experienceId: exp.id,
-              item,
-            })),
-          });
-        }
-
-        if (rawSlots && rawSlots.length > 0) {
-          await tx.experienceSlot.createMany({
-            data: rawSlots.map((ts: any) => {
-              const slotStr =
-                typeof ts === 'string'
-                  ? ts
-                  : ts.timeSlot || ts.label || '10:00 - 13:00';
-              const parts =
-                typeof slotStr === 'string' && slotStr.includes('-')
-                  ? slotStr.split('-').map((s: string) => s.trim())
-                  : [slotStr, '13:00'];
-              return {
-                experienceId: exp.id,
-                startTime: parts[0] || '10:00',
-                endTime: parts[1] || '13:00',
-                label: typeof ts === 'string' ? ts : ts.label || slotStr,
-                maxCapacity:
-                  ts.maxParticipants || expDetails?.maxParticipants || 10,
-                available:
-                  ts.maxParticipants || expDetails?.maxParticipants || 10,
-                booked: 0,
-              };
-            }),
-          });
-        }
-
-        if (whatToBring && whatToBring.length > 0) {
-          await tx.listingPolicy.create({
-            data: {
-              experienceId: exp.id,
-              category: 'SAFETY',
-              title: 'What to Bring',
-              body: whatToBring.join(', '),
-            },
-          });
-        }
+        await tx.propertyPolicy.create({
+          data: {
+            experienceId: exp.id,
+            category: 'CANCELLATION',
+            title: `${experienceCancellationPolicy} Cancellation Policy`,
+            body: `Standard ${experienceCancellationPolicy.toLowerCase()} cancellation policy applies.`,
+          },
+        });
       } else if (propertyType === 'TRANSPORT') {
         const transDetails = dto.transportDetails;
         const trans = await tx.transport.create({
@@ -2161,7 +2331,7 @@ export class PropertiesService {
         });
 
         if (transDetails?.guidelines && transDetails.guidelines.length > 0) {
-          await tx.listingPolicy.create({
+          await tx.propertyPolicy.create({
             data: {
               transportId: trans.id,
               category: 'OTHER',
@@ -2209,7 +2379,7 @@ export class PropertiesService {
     if (!property) throw new NotFoundException('Listing not found');
     if (property.hostId !== hostId) {
       const user = await this.prisma.user.findUnique({ where: { id: hostId } });
-      if (user?.role !== 'ADMIN') {
+      if (user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN') {
         throw new ForbiddenException(
           'Only the host can update this listing status',
         );
@@ -2301,7 +2471,7 @@ export class PropertiesService {
     if (!property) throw new NotFoundException('Listing not found');
     if (property.hostId !== hostId) {
       const user = await this.prisma.user.findUnique({ where: { id: hostId } });
-      if (user?.role !== 'ADMIN') {
+      if (user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN') {
         throw new ForbiddenException('Only the host can delete this listing');
       }
     }
@@ -2366,7 +2536,7 @@ export class PropertiesService {
     if (!property) throw new NotFoundException('Listing not found');
     if (property.hostId !== hostId) {
       const user = await this.prisma.user.findUnique({ where: { id: hostId } });
-      if (user?.role !== 'ADMIN') {
+      if (user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN') {
         throw new ForbiddenException(
           'Only the host can adjust inventory for this listing',
         );
@@ -2568,7 +2738,7 @@ export class PropertiesService {
     if (!property) throw new NotFoundException('Property not found');
     if (property.hostId !== hostId) {
       const user = await this.prisma.user.findUnique({ where: { id: hostId } });
-      if (user?.role !== 'ADMIN') {
+      if (user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN') {
         throw new ForbiddenException(
           'Only the host can update pricing for this listing',
         );
@@ -2653,35 +2823,6 @@ export class PropertiesService {
         stays: true,
       },
     });
-
-    // Cascade to Stay records if applicable
-    let cancellationEnum: CancellationPolicy | null = null;
-    if (dto.cancellation?.tier) {
-      const tierUpper = dto.cancellation.tier.toUpperCase();
-      if (['FLEXIBLE', 'MODERATE', 'STRICT'].includes(tierUpper)) {
-        cancellationEnum = tierUpper as CancellationPolicy;
-      } else {
-        cancellationEnum = CancellationPolicy.MODERATE;
-      }
-    }
-
-    if (dto.schedule || cancellationEnum) {
-      await this.prisma.stay.updateMany({
-        where: { propertyId },
-        data: {
-          ...(cancellationEnum ? { cancellationPolicy: cancellationEnum } : {}),
-          ...(dto.schedule?.checkInFrom
-            ? { checkInFrom: dto.schedule.checkInFrom }
-            : {}),
-          ...(dto.schedule?.checkInUntil
-            ? { checkInUntil: dto.schedule.checkInUntil }
-            : {}),
-          ...(dto.schedule?.checkOutBefore
-            ? { checkOutBefore: dto.schedule.checkOutBefore }
-            : {}),
-        },
-      });
-    }
 
     // Cascade rules to PropertyRule
     if (

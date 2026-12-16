@@ -7,6 +7,7 @@ import {
   IsString,
   IsNumber,
   IsArray,
+  Matches,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -250,14 +251,17 @@ export class PropertyCancellationPolicyDto {
 export class PropertySchedulePolicyDto {
   @ApiProperty({ example: '14:00' })
   @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   checkInFrom: string;
 
   @ApiProperty({ example: '21:00' })
   @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   checkInUntil: string;
 
   @ApiProperty({ example: '10:30' })
   @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   checkOutBefore: string;
 
   @ApiProperty({ example: true })

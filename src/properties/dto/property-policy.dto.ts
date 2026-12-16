@@ -11,7 +11,7 @@ import {
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-export enum ListingPolicyCategoryEnum {
+export enum PropertyPolicyCategoryEnum {
   CANCELLATION = 'CANCELLATION',
   CHECK_IN = 'CHECK_IN',
   CHECK_OUT = 'CHECK_OUT',
@@ -27,10 +27,10 @@ export enum ListingPolicyCategoryEnum {
   OTHER = 'OTHER',
 }
 
-export class CreateListingPolicyDto {
-  @ApiProperty({ enum: ListingPolicyCategoryEnum, example: 'HOUSE_RULES' })
-  @IsEnum(ListingPolicyCategoryEnum)
-  category: ListingPolicyCategoryEnum;
+export class CreatePropertyPolicyDto {
+  @ApiProperty({ enum: PropertyPolicyCategoryEnum, example: 'HOUSE_RULES' })
+  @IsEnum(PropertyPolicyCategoryEnum)
+  category: PropertyPolicyCategoryEnum;
 
   @ApiProperty({ example: 'No smoking indoors' })
   @IsString()
@@ -48,11 +48,11 @@ export class CreateListingPolicyDto {
   sortOrder?: number;
 }
 
-export class UpdateListingPolicyDto {
-  @ApiPropertyOptional({ enum: ListingPolicyCategoryEnum })
+export class UpdatePropertyPolicyDto {
+  @ApiPropertyOptional({ enum: PropertyPolicyCategoryEnum })
   @IsOptional()
-  @IsEnum(ListingPolicyCategoryEnum)
-  category?: ListingPolicyCategoryEnum;
+  @IsEnum(PropertyPolicyCategoryEnum)
+  category?: PropertyPolicyCategoryEnum;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -76,10 +76,10 @@ export class UpdateListingPolicyDto {
  * Used when the host sends a full replacement of all policies for a unit
  * (PUT semantics — replaces the whole set in one shot).
  */
-export class SetListingPoliciesDto {
-  @ApiProperty({ type: [CreateListingPolicyDto] })
+export class SetPropertyPoliciesDto {
+  @ApiProperty({ type: [CreatePropertyPolicyDto] })
   @IsArray()
   @ValidateNested({ each: true })
-  @Type(() => CreateListingPolicyDto)
-  policies: CreateListingPolicyDto[];
+  @Type(() => CreatePropertyPolicyDto)
+  policies: CreatePropertyPolicyDto[];
 }

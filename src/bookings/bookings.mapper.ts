@@ -159,10 +159,7 @@ export function toGuestBookingItem(
       b.payment?.status?.toLowerCase() ||
       b.paymentStatus?.toLowerCase() ||
       'unpaid',
-    hostName:
-      property?.host?.hostProfile?.businessName ||
-      property?.host?.name ||
-      'Host',
+    hostName: property?.host?.name || 'Host',
     hostPhone: property?.host?.phone || undefined,
     createdAt: b.createdAt.toISOString(),
   };
@@ -220,10 +217,7 @@ export function formatBooking(booking: any): any {
     },
     host: {
       id: property?.host?.id || booking.hostId,
-      name:
-        property?.host?.hostProfile?.businessName ||
-        property?.host?.name ||
-        'Mwamba Chali',
+      name: property?.host?.name || 'Mwamba Chali',
       phone: property?.host?.phone || '+260 97 1234567',
       whatsapp: property?.host?.phone || '+260 97 1234567',
     },

@@ -6,17 +6,6 @@ import { UpdateUserDto } from './dto/update-user.dto';
 export class UsersService {
   constructor(private prisma: PrismaService) {}
 
-  findById(id: string) {
-    return this.prisma.user.findUnique({ where: { id } });
-  }
-
-  findByEmail(email: string) {
-    return this.prisma.user.findUnique({
-      where: { email },
-      include: { hostProfile: true },
-    });
-  }
-
   async getProfile(id: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
@@ -53,13 +42,8 @@ export class UsersService {
         name: true,
         avatar: true,
         role: true,
+        verificationStatus: true,
         createdAt: true,
-        hostProfile: {
-          select: {
-            businessName: true,
-            isApproved: true,
-          },
-        },
       },
     });
     if (!user) throw new NotFoundException('User not found');
@@ -70,8 +54,9 @@ export class UsersService {
       createdAt: user.createdAt,
       joinedAt: user.createdAt,
       role: user.role.toLowerCase(),
-      businessName: user.hostProfile?.businessName || null,
-      isApproved: user.hostProfile?.isApproved || false,
+      businessName: user.name,
+      isApproved:
+        user.role === 'HOST' && user.verificationStatus === 'VERIFIED',
     };
   }
 

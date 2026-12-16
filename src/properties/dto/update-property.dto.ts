@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsBoolean, IsInt, Min, IsArray } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsBoolean, IsInt, Min } from 'class-validator';
 import { PropertyStatus } from '@prisma/client';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -43,33 +43,6 @@ export class UpdatePropertyDto {
   @IsString()
   currency?: string;
 
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  images?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  amenities?: string[];
-
-  @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  rules?: string[];
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsArray()
-  tags?: any[];
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsArray()
-  recommendations?: any[];
 }
 
 export class UpdatePropertyPricingDto {

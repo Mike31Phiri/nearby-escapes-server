@@ -5,7 +5,6 @@ import {
   Param,
   Post,
   Query,
-  Req,
   UploadedFiles,
   UseGuards,
   UseInterceptors,
@@ -22,9 +21,7 @@ import { UploadsService } from './uploads.service';
 import { S3Service } from './s3.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import { SecurityLevelGuard } from '../auth/guards/security-level.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { SecurityLevel } from '../auth/decorators/security-level.decorator';
 import { MalwareScannerService } from './malware-scanner.service';
 
 const IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
@@ -64,75 +61,6 @@ export class UploadsController {
     private malwareScanner: MalwareScannerService,
     private s3: S3Service,
   ) {}
-
-  @UseGuards(JwtAuthGuard, RolesGuard, SecurityLevelGuard)
-  @SecurityLevel('INTERNAL')
-  @Roles('HOST', 'ADMIN', 'GUEST')
-  @Post()
-  @UseInterceptors(
-    FilesInterceptor('files', 10, {
-      limits: { fileSize: 20 * 1024 * 1024 },
-      fileFilter: validateFileTypes([
-        'image/*',
-        'application/pdf',
-        'application/msword',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      ]),
-    }),
-  )
-  @ApiConsumes('multipart/form-data')
-  @ApiOperation({ summary: 'Upload one or more files to S3 and return URLs' })
-  async upload(
-    @Req() req: Request,
-    @UploadedFiles() files: Express.Multer.File[],
-    @Query('propertyId') propertyId?: string,
-    @Query('listingId') listingId?: string,
-    @Query('folder') folder?: string,
-  ) {
-    if (!files || files.length === 0) {
-      return { error: 'No files provided' };
-    }
-
-    for (const file of files) {
-      let buffer = file.buffer;
-      if (!buffer) {
-        const fs = await import('fs');
-        if (file.path && fs.existsSync(file.path)) {
-          buffer = fs.readFileSync(file.path);
-        }
-      }
-      if (buffer) {
-        this.malwareScanner.validateBuffer(
-          buffer,
-          file.mimetype,
-          file.originalname,
-        );
-      }
-    }
-
-    const uploadFiles = files.map((f) => ({
-      buffer: f.buffer,
-      originalname: f.originalname,
-      mimetype: f.mimetype,
-    }));
-
-    const urls = await this.uploadsService.uploadFiles(
-      uploadFiles,
-      folder || 'listings',
-    );
-
-    const targetId = propertyId || listingId;
-    if (targetId) {
-      await this.uploadsService.attachPhotos(targetId, urls);
-    }
-
-    return {
-      uploaded: urls.map((url, i) => ({
-        url,
-        originalName: files[i]?.originalname,
-      })),
-    };
-  }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'GUEST')

@@ -1,36 +1,142 @@
-import { IsString, IsOptional, IsInt, Min, IsArray, IsBoolean, ValidateNested } from 'class-validator';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { Type } from 'class-transformer';
-import { CreateListingPolicyDto } from './listing-policy.dto';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { CancellationPolicy, ExperienceType } from '@prisma/client';
 
+export class ExperienceSlotInputDto {
+  @ApiProperty({ example: '08:30' })
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  startTime: string;
+
+  @ApiProperty({ example: '10:30' })
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  endTime: string;
+
+  @ApiPropertyOptional({ example: 'Morning Safari' })
+  @IsOptional()
+  @IsString()
+  label?: string;
+
+  @ApiProperty({ example: 12, minimum: 1 })
+  @IsInt()
+  @Min(1)
+  maxCapacity: number;
+}
 
 export class CreateExperienceDto {
+  @ApiProperty({ example: 'Sunrise Wildlife Safari' })
   @IsString()
   name: string;
 
+  @ApiPropertyOptional({ example: 'A guided wildlife safari through the reserve.' })
   @IsOptional()
   @IsString()
-  description?: string;
+  overview?: string;
 
+  @ApiPropertyOptional({ example: 125000, minimum: 0 })
+  @IsOptional()
   @IsInt()
   @Min(0)
-  price: number; // in Ngwee per person
+  rate?: number;
+
+  @ApiPropertyOptional({ enum: ExperienceType })
+  @IsOptional()
+  @IsEnum(ExperienceType)
+  experienceType?: ExperienceType;
+
+  @ApiPropertyOptional({ enum: CancellationPolicy })
+  @IsOptional()
+  @IsEnum(CancellationPolicy)
+  cancellationPolicy?: CancellationPolicy;
+
+  @ApiPropertyOptional({ example: 'Main lodge reception' })
+  @IsOptional()
+  @IsString()
+  meetingPoint?: string;
+
+  @ApiPropertyOptional({ example: 'Plot 12, Livingstone' })
+  @IsOptional()
+  @IsString()
+  meetingPointAddress?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  inclusions?: string[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  exclusions?: string[];
+
+  @ApiPropertyOptional({ type: [Object] })
+  @IsOptional()
+  @IsArray()
+  itinerary?: unknown[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  additionalInfo?: string[];
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
+  @ApiProperty({ type: [ExperienceSlotInputDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => ExperienceSlotInputDto)
+  slots: ExperienceSlotInputDto[];
+
+  @IsOptional()
+  @IsArray()
+  tags?: unknown[];
+
+  @IsOptional()
+  @IsArray()
+  recommendations?: unknown[];
+}
+
+export class UpdateExperienceDto {
+  @IsOptional()
+  @IsString()
+  name?: string;
 
   @IsOptional()
   @IsString()
-  activityType?: string;
-
-  @IsOptional()
-  @IsString()
-  duration?: string;
+  overview?: string;
 
   @IsOptional()
   @IsInt()
-  @Min(1)
-  maxParticipants?: number;
+  @Min(0)
+  rate?: number;
 
   @IsOptional()
-  @IsString()
-  difficultyLevel?: string;
+  @IsEnum(ExperienceType)
+  experienceType?: ExperienceType;
+
+  @IsOptional()
+  @IsEnum(CancellationPolicy)
+  cancellationPolicy?: CancellationPolicy;
 
   @IsOptional()
   @IsString()
@@ -42,133 +148,31 @@ export class CreateExperienceDto {
 
   @IsOptional()
   @IsArray()
-  timeSlots?: any[];
-
-  @IsOptional()
-  @IsArray()
-  slots?: any[];
-
-  @IsOptional()
-  @IsArray()
+  @IsString({ each: true })
   inclusions?: string[];
 
   @IsOptional()
   @IsArray()
-  whatsIncluded?: string[];
-
-  @IsOptional()
-  @IsArray()
-  whatsNotIncluded?: string[];
-
-  @IsOptional()
-  @IsArray()
+  @IsString({ each: true })
   exclusions?: string[];
 
   @IsOptional()
   @IsArray()
-  whatToBring?: string[];
+  itinerary?: unknown[];
 
   @IsOptional()
   @IsArray()
-  whatToCarry?: string[];
-
-  @IsOptional()
-  @IsArray()
-  whatNotToBring?: string[];
-
-  @IsOptional()
-  @IsArray()
-  importantInformation?: string[];
-
-  @IsOptional()
-  @IsArray()
-  guidelines?: string[];
-
-  @IsOptional()
-  @IsArray()
-  notSuitableFor?: string[];
-
-  @IsOptional()
-  @IsArray()
-  suitability?: string[];
-
-  @IsOptional()
-  @IsArray()
-  itinerary?: any[];
+  @IsString({ each: true })
+  additionalInfo?: string[];
 
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
 
   @IsOptional()
-  @IsInt()
-  sortOrder?: number;
-
-  @IsOptional()
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
-  @Type(() => CreateListingPolicyDto)
-  policies?: CreateListingPolicyDto[];
-
-  @IsOptional()
-  @IsArray()
-  tags?: any[];
-
-  @IsOptional()
-  @IsArray()
-  recommendations?: any[];
-}
-
-export class UpdateExperienceDto {
-  @IsOptional()
-  @IsString()
-  name?: string;
-
-  @IsOptional()
-  @IsString()
-  description?: string;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  price?: number;
-
-  @IsOptional()
-  @IsString()
-  activityType?: string;
-
-  @IsOptional()
-  @IsString()
-  duration?: string;
-
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  maxParticipants?: number;
-
-  @IsOptional()
-  @IsString()
-  difficultyLevel?: string;
-
-  @IsOptional()
-  @IsString()
-  meetingPoint?: string;
-
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  timeSlots?: string[];
-
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  inclusions?: string[];
-
-  @IsOptional()
-  @IsBoolean()
-  isActive?: boolean;
-
-  @IsOptional()
-  @IsInt()
-  sortOrder?: number;
+  @Type(() => ExperienceSlotInputDto)
+  slots?: ExperienceSlotInputDto[];
 }

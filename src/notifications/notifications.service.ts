@@ -26,7 +26,7 @@ const ACTION_LABELS: Record<string, string> = {
 
 @Injectable()
 export class NotificationsService {
-  private transporter: nodemailer.Transporter;
+  private transporter!: nodemailer.Transporter;
   private resendClient: Resend | null = null;
   private readonly logger = new Logger(NotificationsService.name);
 
@@ -35,6 +35,13 @@ export class NotificationsService {
     private readonly prisma: PrismaService,
     private readonly zoho: ZohoService,
   ) {
+    if (config.get<string>('NODE_ENV') !== 'production') {
+      this.logger.log(
+        'Email delivery is disabled outside production; auth codes and reset links will be logged for local development.',
+      );
+      return;
+    }
+
     const rawApiKey =
       config.get<string>('RESEND_API_KEY') ||
       config.get<string>('MAIL_PASS') ||
@@ -716,6 +723,11 @@ export class NotificationsService {
   // ────────────────────────────────────────────────────────────────────────────
 
   async sendVerificationCode(to: string, name: string, code: string) {
+    if (this.config.get<string>('NODE_ENV') !== 'production') {
+      this.logger.log(`[DEV] Verification code for ${to}: ${code}`);
+      return;
+    }
+
     await this.send(
       to,
       `${code} is your Nearby Escapes verification code`,
@@ -724,6 +736,11 @@ export class NotificationsService {
   }
 
   async sendPasswordReset(to: string, name: string, resetUrl: string) {
+    if (this.config.get<string>('NODE_ENV') !== 'production') {
+      this.logger.log(`[DEV] Password reset link for ${to}: ${resetUrl}`);
+      return;
+    }
+
     await this.send(
       to,
       'Reset Your Password — Nearby Escapes',
@@ -1057,6 +1074,11 @@ export class NotificationsService {
   }
 
   private async send(to: string, subject: string, html: string) {
+    if (this.config.get<string>('NODE_ENV') !== 'production') {
+      this.logger.debug(`Email skipped in development: ${subject} -> ${to}`);
+      return;
+    }
+
     const from = (
       this.config.get<string>('MAIL_FROM') ||
       'Nearby Escapes <onboarding@resend.dev>'

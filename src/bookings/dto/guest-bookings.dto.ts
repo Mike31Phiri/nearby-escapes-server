@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class GuestBookingItemDto {
@@ -118,11 +118,6 @@ export class GetGuestBookingsQueryDto {
   @IsOptional()
   @IsIn(['upcoming', 'active', 'recent', 'cancelled', 'all'])
   category?: 'upcoming' | 'active' | 'recent' | 'cancelled' | 'all';
-
-  @ApiPropertyOptional({ description: 'Optional explicit user ID to fetch bookings for' })
-  @IsOptional()
-  @IsString()
-  userId?: string;
 
   @ApiPropertyOptional({ description: 'Page number', example: 1 })
   @IsOptional()

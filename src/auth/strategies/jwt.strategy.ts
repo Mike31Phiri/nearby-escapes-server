@@ -17,7 +17,22 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub: string; email: string }) {
-    return this.prisma.user.findUnique({ where: { id: payload.sub } });
+  async validate(payload: {
+    sub: string;
+    email: string;
+    authTokenVersion?: number;
+  }) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+    });
+    if (
+      !user ||
+      user.deletedAt ||
+      user.verificationStatus === 'SUSPENDED' ||
+      (payload.authTokenVersion ?? 0) !== user.authTokenVersion
+    ) {
+      return null;
+    }
+    return user;
   }
 }

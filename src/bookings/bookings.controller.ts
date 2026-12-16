@@ -52,9 +52,8 @@ export class BookingsController {
   @ApiResponse({ status: 200, type: GuestBookingsGroupedDto })
   groupedBookings(
     @CurrentUser() user: User,
-    @Query('userId') userId?: string,
   ): Promise<GuestBookingsGroupedDto> {
-    return this.bookingsService.getGuestBookingsGrouped(userId || user.id);
+    return this.bookingsService.getGuestBookingsGrouped(user.id);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -63,9 +62,8 @@ export class BookingsController {
   @ApiResponse({ status: 200, type: GuestBookingsGroupedDto })
   myTrips(
     @CurrentUser() user: User,
-    @Query('userId') userId?: string,
   ): Promise<GuestBookingsGroupedDto> {
-    return this.bookingsService.getGuestBookingsGrouped(userId || user.id);
+    return this.bookingsService.getGuestBookingsGrouped(user.id);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -79,8 +77,7 @@ export class BookingsController {
     if (query.as === 'host') {
       return this.bookingsService.findMyBookings(user.id, 'host');
     }
-    const targetUserId = query.userId || user.id;
-    return this.bookingsService.getGuestBookings(targetUserId, query);
+    return this.bookingsService.getGuestBookings(user.id, query);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -122,7 +119,7 @@ export class BookingsController {
     return this.bookingsService.releaseHold(id, user.id);
   }
 
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/check-in')
   @Version(['1', VERSION_NEUTRAL])
@@ -141,7 +138,7 @@ export class BookingsController {
     return this.bookingsService.confirmCheckIn(id, user.id);
   }
 
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/check-out')
   @HttpCode(HttpStatus.OK)
@@ -150,7 +147,7 @@ export class BookingsController {
     return this.bookingsService.checkOut(id, user.id);
   }
 
-  @UseGuards(RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST')
   @Patch(':id/status')
   @ApiOperation({ summary: 'Confirm/complete booking (host)' })

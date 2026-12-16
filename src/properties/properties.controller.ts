@@ -9,6 +9,7 @@ import {
   Post,
   Put,
   Query,
+  UploadedFiles,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
@@ -17,10 +18,10 @@ import {
   ApiOperation,
   ApiBearerAuth,
   ApiResponse,
+  ApiConsumes,
 } from '@nestjs/swagger';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import { PropertiesService } from './properties.service';
-import { ReadStoreService } from '../read-store/read-store.service';
-import { PropertySyncInterceptor } from '../read-store/property-sync.interceptor';
 import { CreatePropertyDto } from './dto/create-property.dto';
 import {
   UpdatePropertyDto,
@@ -37,24 +38,19 @@ import {
   UpdateTransportDto,
 } from './dto/create-transport.dto';
 import { PropertiesQueryDto } from './dto/properties-query.dto';
+import { RemoveImageDto, AddAmenityDto, AddRuleDto } from './dto/property-extras.dto';
 import {
-  AddImagesDto,
-  RemoveImageDto,
-  AddAmenityDto,
-  AddRuleDto,
-} from './dto/property-extras.dto';
+  CreatePropertyPolicyDto,
+  UpdatePropertyPolicyDto,
+  SetPropertyPoliciesDto,
+} from './dto/property-policy.dto';
 import {
-  CreateListingPolicyDto,
-  UpdateListingPolicyDto,
-  SetListingPoliciesDto,
-} from './dto/listing-policy.dto';
-import {
-  CreateListingTagDto,
-  SetListingTagsDto,
-  CreateListingRecommendationDto,
-  SetListingRecommendationsDto,
+  CreatePropertyTagDto,
+  SetPropertyTagsDto,
+  CreatePropertyRecommendationDto,
+  SetPropertyRecommendationsDto,
   ListingFilterQueryDto,
-} from './dto/listing-tag-recommendation.dto';
+} from './dto/property-tag-recommendation.dto';
 import {
   AdjustInventoryDto,
   UpdateListingStatusDto,
@@ -64,45 +60,43 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { HostsService } from '../hosts/hosts.service';
-import { PopularityService } from '../popularity/popularity.service';
 import type { User } from '@prisma/client';
 import { PropertyStatus } from '@prisma/client';
+import { BadRequestException } from '@nestjs/common';
+import {
+  CreateUnifiedListingDto,
+  CreateUnifiedListingResponseDto,
+} from './dto/create-listing-unified.dto';
+
+const PROPERTY_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 
 @ApiTags('Properties')
 @Controller('properties')
 export class PropertiesController {
   constructor(
     private readonly propertiesService: PropertiesService,
-    private readonly readStore: ReadStoreService,
-    private readonly hostsService: HostsService,
-    private readonly popularityService: PopularityService,
   ) {}
 
-  // ── READ PATH (Redis + Elasticsearch) ──────────────────────────────────────
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('HOST', 'ADMIN')
+  @Post('unified')
+  @ApiOperation({ summary: 'Create a property with its type-specific details' })
+  @ApiResponse({ status: 201, type: CreateUnifiedListingResponseDto })
+  @ApiBearerAuth('access-token')
+  async createUnified(
+    @CurrentUser() user: User,
+    @Body() dto: CreateUnifiedListingDto,
+  ): Promise<CreateUnifiedListingResponseDto> {
+    const host = await this.getPropertyActor(user);
+    return this.propertiesService.createUnifiedListing(host.id, dto);
+  }
 
   @Get()
   @ApiOperation({
-    summary: 'Search and filter properties — served from Elasticsearch',
+    summary: 'Search and filter properties',
   })
   findAll(@Query() query: PropertiesQueryDto) {
-    return this.readStore.searchProperties(query);
-  }
-
-  @Get('popular/stays')
-  @ApiOperation({
-    summary: 'Top 10 popular stays (Redis cached, midnight 24h cron)',
-  })
-  getPopularStays() {
-    return this.popularityService.getPopularStays();
-  }
-
-  @Get('popular/experiences')
-  @ApiOperation({
-    summary: 'Top 10 popular experiences (Redis cached, midnight 24h cron)',
-  })
-  getPopularExperiences() {
-    return this.popularityService.getPopularExperiences();
+    return this.propertiesService.searchProperties(query);
   }
 
   @Get('tags/available')
@@ -223,10 +217,10 @@ export class PropertiesController {
 
   @Get(':id')
   @ApiOperation({
-    summary: 'Single property detail (with all units) — served from Redis',
+    summary: 'Single property detail with all units',
   })
   findOne(@Param('id') id: string) {
-    return this.readStore.getPropertyById(id);
+    return this.propertiesService.findOneFromDb(id);
   }
 
   @Get(':id/tags')
@@ -246,7 +240,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post()
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Create a property business brand' })
   @ApiBearerAuth('access-token')
   async create(@CurrentUser() user: User, @Body() dto: CreatePropertyDto) {
@@ -257,7 +250,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Put(':id')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Update property master entity' })
   @ApiBearerAuth('access-token')
   async update(
@@ -288,7 +280,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Patch(':id/status')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({
     summary:
       'Update property status (active, draft, paused, archived, inactive)',
@@ -307,7 +298,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Patch(':id/inventory')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({
     summary: 'Adjust property inventory count (increase / decrease / set)',
   })
@@ -324,7 +314,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Patch(':id/pricing')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({
     summary:
       'Update master property pricing table (persists historical bookings)',
@@ -342,7 +331,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Put(':id/wizard/step/:step')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({
     summary: 'Save stage data when host clicks Next in listing wizard',
   })
@@ -365,7 +353,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/publish')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({
     summary: 'Publish a draft listing (validates completeness and activates)',
   })
@@ -378,7 +365,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Delete(':id')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Soft-delete property' })
   @ApiBearerAuth('access-token')
   async remove(@CurrentUser() user: User, @Param('id') id: string) {
@@ -397,7 +383,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/stays')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Add a room/chalet/unit to a STAY property' })
   @ApiBearerAuth('access-token')
   async addStay(
@@ -412,7 +397,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Patch(':id/stays/:stayId')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Update a room/chalet/unit' })
   @ApiBearerAuth('access-token')
   async updateStay(
@@ -428,7 +412,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Delete(':id/stays/:stayId')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Remove a room/chalet/unit' })
   @ApiBearerAuth('access-token')
   async removeStay(
@@ -451,7 +434,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/experiences')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Add a tour/package to an EXPERIENCE property' })
   @ApiBearerAuth('access-token')
   async addExperience(
@@ -466,7 +448,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Patch(':id/experiences/:experienceId')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Update an experience package' })
   @ApiBearerAuth('access-token')
   async updateExperience(
@@ -487,7 +468,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Delete(':id/experiences/:experienceId')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Remove an experience package' })
   @ApiBearerAuth('access-token')
   async removeExperience(
@@ -510,7 +490,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/transport')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Add a route to a TRANSPORT property' })
   @ApiBearerAuth('access-token')
   async addTransport(
@@ -525,7 +504,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Patch(':id/transport/:transportId')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Update a transport route' })
   @ApiBearerAuth('access-token')
   async updateTransport(
@@ -546,7 +524,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Delete(':id/transport/:transportId')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Remove a transport route' })
   @ApiBearerAuth('access-token')
   async removeTransport(
@@ -563,22 +540,36 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/images')
-  @UseInterceptors(PropertySyncInterceptor)
-  @ApiOperation({ summary: 'Add images to property' })
+  @UseInterceptors(
+    FilesInterceptor('files', 10, {
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter: (_request, file, callback) => {
+        if (PROPERTY_IMAGE_MIMES.includes(file.mimetype)) {
+          callback(null, true);
+        } else {
+          callback(
+            new BadRequestException(`Unsupported image type: ${file.mimetype}`),
+            false,
+          );
+        }
+      },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload images directly to a property' })
   @ApiBearerAuth('access-token')
   async addImages(
     @CurrentUser() user: User,
     @Param('id') id: string,
-    @Body() dto: AddImagesDto,
+    @UploadedFiles() files: Express.Multer.File[],
   ) {
     const host = await this.getPropertyActor(user);
-    return this.propertiesService.addImages(id, host.id, dto.images);
+    return this.propertiesService.uploadPropertyImages(id, host.id, files);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Delete(':id/images')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Remove image from property' })
   @ApiBearerAuth('access-token')
   async removeImage(
@@ -593,7 +584,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/amenities')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Add dynamic amenity to property' })
   @ApiBearerAuth('access-token')
   async addAmenity(
@@ -608,7 +598,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Delete(':id/amenities/:amenityId')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Remove amenity from property' })
   @ApiBearerAuth('access-token')
   async removeAmenity(
@@ -623,7 +612,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/rules')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Add rule to property' })
   @ApiBearerAuth('access-token')
   async addRule(
@@ -638,7 +626,6 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Delete(':id/rules/:ruleId')
-  @UseInterceptors(PropertySyncInterceptor)
   @ApiOperation({ summary: 'Remove rule from property' })
   @ApiBearerAuth('access-token')
   async removeRule(
@@ -659,7 +646,7 @@ export class PropertiesController {
   @Get(':id/stays/:stayId/policies')
   @ApiOperation({ summary: 'Get all policies for a stay unit (public)' })
   getStayPolicies(@Param('stayId') stayId: string) {
-    return this.propertiesService.getListingPolicies('stay', stayId);
+    return this.propertiesService.getUnitPolicies('stay', stayId);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -670,10 +657,10 @@ export class PropertiesController {
   async addStayPolicy(
     @CurrentUser() user: User,
     @Param('stayId') stayId: string,
-    @Body() dto: CreateListingPolicyDto,
+    @Body() dto: CreatePropertyPolicyDto,
   ) {
     const host = await this.getPropertyActor(user);
-    return this.propertiesService.addListingPolicy(
+    return this.propertiesService.addUnitPolicy(
       'stay',
       stayId,
       host.id,
@@ -691,10 +678,10 @@ export class PropertiesController {
   async setStayPolicies(
     @CurrentUser() user: User,
     @Param('stayId') stayId: string,
-    @Body() dto: SetListingPoliciesDto,
+    @Body() dto: SetPropertyPoliciesDto,
   ) {
     const host = await this.getPropertyActor(user);
-    return this.propertiesService.setListingPolicies(
+    return this.propertiesService.setUnitPolicies(
       'stay',
       stayId,
       host.id,
@@ -707,7 +694,7 @@ export class PropertiesController {
   @Get(':id/experiences/:experienceId/policies')
   @ApiOperation({ summary: 'Get all policies for an experience unit (public)' })
   getExperiencePolicies(@Param('experienceId') experienceId: string) {
-    return this.propertiesService.getListingPolicies(
+    return this.propertiesService.getUnitPolicies(
       'experience',
       experienceId,
     );
@@ -721,10 +708,10 @@ export class PropertiesController {
   async addExperiencePolicy(
     @CurrentUser() user: User,
     @Param('experienceId') experienceId: string,
-    @Body() dto: CreateListingPolicyDto,
+    @Body() dto: CreatePropertyPolicyDto,
   ) {
     const host = await this.getPropertyActor(user);
-    return this.propertiesService.addListingPolicy(
+    return this.propertiesService.addUnitPolicy(
       'experience',
       experienceId,
       host.id,
@@ -743,10 +730,10 @@ export class PropertiesController {
   async setExperiencePolicies(
     @CurrentUser() user: User,
     @Param('experienceId') experienceId: string,
-    @Body() dto: SetListingPoliciesDto,
+    @Body() dto: SetPropertyPoliciesDto,
   ) {
     const host = await this.getPropertyActor(user);
-    return this.propertiesService.setListingPolicies(
+    return this.propertiesService.setUnitPolicies(
       'experience',
       experienceId,
       host.id,
@@ -759,7 +746,7 @@ export class PropertiesController {
   @Get(':id/transport/:transportId/policies')
   @ApiOperation({ summary: 'Get all policies for a transport unit (public)' })
   getTransportPolicies(@Param('transportId') transportId: string) {
-    return this.propertiesService.getListingPolicies('transport', transportId);
+    return this.propertiesService.getUnitPolicies('transport', transportId);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -770,10 +757,10 @@ export class PropertiesController {
   async addTransportPolicy(
     @CurrentUser() user: User,
     @Param('transportId') transportId: string,
-    @Body() dto: CreateListingPolicyDto,
+    @Body() dto: CreatePropertyPolicyDto,
   ) {
     const host = await this.getPropertyActor(user);
-    return this.propertiesService.addListingPolicy(
+    return this.propertiesService.addUnitPolicy(
       'transport',
       transportId,
       host.id,
@@ -792,10 +779,10 @@ export class PropertiesController {
   async setTransportPolicies(
     @CurrentUser() user: User,
     @Param('transportId') transportId: string,
-    @Body() dto: SetListingPoliciesDto,
+    @Body() dto: SetPropertyPoliciesDto,
   ) {
     const host = await this.getPropertyActor(user);
-    return this.propertiesService.setListingPolicies(
+    return this.propertiesService.setUnitPolicies(
       'transport',
       transportId,
       host.id,
@@ -808,28 +795,28 @@ export class PropertiesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Patch('policies/:policyId')
-  @ApiOperation({ summary: 'Update a single listing policy' })
+  @ApiOperation({ summary: 'Update a single property policy' })
   @ApiBearerAuth('access-token')
-  async updateListingPolicy(
+  async updatePropertyPolicy(
     @CurrentUser() user: User,
     @Param('policyId') policyId: string,
-    @Body() dto: UpdateListingPolicyDto,
+    @Body() dto: UpdatePropertyPolicyDto,
   ) {
     const host = await this.getPropertyActor(user);
-    return this.propertiesService.updateListingPolicy(policyId, host.id, dto);
+    return this.propertiesService.updateUnitPolicy(policyId, host.id, dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Delete('policies/:policyId')
-  @ApiOperation({ summary: 'Delete a single listing policy' })
+  @ApiOperation({ summary: 'Delete a single property policy' })
   @ApiBearerAuth('access-token')
-  async removeListingPolicy(
+  async removePropertyPolicy(
     @CurrentUser() user: User,
     @Param('policyId') policyId: string,
   ) {
     const host = await this.getPropertyActor(user);
-    return this.propertiesService.removeListingPolicy(policyId, host.id);
+    return this.propertiesService.removeUnitPolicy(policyId, host.id);
   }
 
   // ── TAGS & RECOMMENDATIONS MANAGEMENT ───────────────────────────────────────
@@ -842,7 +829,7 @@ export class PropertiesController {
   async addPropertyTag(
     @CurrentUser() user: User,
     @Param('id') id: string,
-    @Body() dto: CreateListingTagDto,
+    @Body() dto: CreatePropertyTagDto,
   ) {
     const host = await this.getPropertyActor(user);
     return this.propertiesService.addTag('property', id, host.id, dto);
@@ -856,7 +843,7 @@ export class PropertiesController {
   async setPropertyTags(
     @CurrentUser() user: User,
     @Param('id') id: string,
-    @Body() dto: SetListingTagsDto,
+    @Body() dto: SetPropertyTagsDto,
   ) {
     const host = await this.getPropertyActor(user);
     return this.propertiesService.setTags('property', id, host.id, dto.tags);
@@ -880,7 +867,7 @@ export class PropertiesController {
   async addPropertyRecommendation(
     @CurrentUser() user: User,
     @Param('id') id: string,
-    @Body() dto: CreateListingRecommendationDto,
+    @Body() dto: CreatePropertyRecommendationDto,
   ) {
     const host = await this.getPropertyActor(user);
     return this.propertiesService.addRecommendation(
@@ -899,7 +886,7 @@ export class PropertiesController {
   async setPropertyRecommendations(
     @CurrentUser() user: User,
     @Param('id') id: string,
-    @Body() dto: SetListingRecommendationsDto,
+    @Body() dto: SetPropertyRecommendationsDto,
   ) {
     const host = await this.getPropertyActor(user);
     return this.propertiesService.setRecommendations(
@@ -935,7 +922,7 @@ export class PropertiesController {
     @CurrentUser() user: User,
     @Param('unitType') unitType: 'stay' | 'experience' | 'transport',
     @Param('unitId') unitId: string,
-    @Body() dto: SetListingTagsDto,
+    @Body() dto: SetPropertyTagsDto,
   ) {
     const host = await this.getPropertyActor(user);
     return this.propertiesService.setTags(unitType, unitId, host.id, dto.tags);
@@ -950,7 +937,7 @@ export class PropertiesController {
     @CurrentUser() user: User,
     @Param('unitType') unitType: 'stay' | 'experience' | 'transport',
     @Param('unitId') unitId: string,
-    @Body() dto: SetListingRecommendationsDto,
+    @Body() dto: SetPropertyRecommendationsDto,
   ) {
     const host = await this.getPropertyActor(user);
     return this.propertiesService.setRecommendations(
@@ -982,8 +969,7 @@ export class PropertiesController {
   }
 
   private async getPropertyActor(user: User): Promise<{ id: string }> {
-    if (user.role === 'ADMIN') return user;
-    return this.hostsService.findApprovedByUserId(user.id);
+    return user;
   }
 
 }

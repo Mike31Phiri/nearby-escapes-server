@@ -32,7 +32,7 @@ export enum RecommendationAudienceEnum {
   GENERAL = 'GENERAL',
 }
 
-export class CreateListingTagDto {
+export class CreatePropertyTagDto {
   @ApiProperty({ example: 'Safari Lodge', description: 'Name of the tag' })
   @IsString()
   name: string;
@@ -52,7 +52,7 @@ export class CreateListingTagDto {
   icon?: string;
 }
 
-export class SetListingTagsDto {
+export class SetPropertyTagsDto {
   @ApiProperty({
     description: 'Array of tag objects or simple tag name strings',
     example: [
@@ -64,10 +64,10 @@ export class SetListingTagsDto {
     ],
   })
   @IsArray()
-  tags: (string | CreateListingTagDto)[];
+  tags: (string | CreatePropertyTagDto)[];
 }
 
-export class CreateListingRecommendationDto {
+export class CreatePropertyRecommendationDto {
   @ApiPropertyOptional({
     enum: RecommendationAudienceEnum,
     default: RecommendationAudienceEnum.GENERAL,
@@ -107,15 +107,15 @@ export class CreateListingRecommendationDto {
   sortOrder?: number;
 }
 
-export class SetListingRecommendationsDto {
+export class SetPropertyRecommendationsDto {
   @ApiProperty({
-    type: [CreateListingRecommendationDto],
+    type: [CreatePropertyRecommendationDto],
     description: 'Array of recommendations for this listing',
   })
   @IsArray()
   @ValidateNested({ each: true })
-  @Type(() => CreateListingRecommendationDto)
-  recommendations: CreateListingRecommendationDto[];
+  @Type(() => CreatePropertyRecommendationDto)
+  recommendations: CreatePropertyRecommendationDto[];
 }
 
 export class ListingFilterQueryDto {
