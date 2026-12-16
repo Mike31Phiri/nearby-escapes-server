@@ -9,9 +9,14 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateTokenDto } from './dto/create-token.dto';
-import { PaymentStatus } from '@prisma/client';
+import { PaymentStatus, Prisma } from '@prisma/client';
 import axios from 'axios';
 import type { User } from '@prisma/client';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { PAYMENT_EVENTS_QUEUE, PAYMENT_CALLBACK_JOB } from '../queues/queues.constants';
+import { BookingsService } from '../bookings/bookings.service';
+import { PackagesService } from '../packages/packages.service';
 
 @Injectable()
 export class DpoService {
@@ -24,6 +29,9 @@ export class DpoService {
     private config: ConfigService,
     private prisma: PrismaService,
     private notifications: NotificationsService,
+    private bookings: BookingsService,
+    private packages: PackagesService,
+    @InjectQueue(PAYMENT_EVENTS_QUEUE) private paymentQueue: Queue,
   ) {
     this.dpoApiUrl = 'https://secure.directpay.online/directtrade/TPG';
     this.companyToken = config.get<string>('DPO_COMPANY_TOKEN') || '';
@@ -34,9 +42,21 @@ export class DpoService {
     const booking = await this.prisma.booking.findUnique({
       where: { bookingRef: dto.bookingRef },
     });
-    if (!booking) throw new NotFoundException('Booking not found');
+    const packageBooking = booking
+      ? null
+      : await this.prisma.packageBooking.findUnique({
+          where: { bookingRef: dto.bookingRef },
+          include: { payment: true },
+        });
+    if (!booking && !packageBooking) throw new NotFoundException('Booking not found');
+    const ownerGuestId = booking?.guestId ?? packageBooking!.guestId;
+    const paymentStatus = booking?.paymentStatus ?? packageBooking!.paymentStatus;
+    const bookingStatus = booking?.status ?? packageBooking!.status;
+    const expiresAt = booking?.expiresAt ?? packageBooking!.expiresAt;
+    const amount = booking?.amount ?? packageBooking!.amount;
+    const currency = booking?.currency ?? packageBooking!.currency;
     if (
-      booking.guestId !== user.id &&
+      ownerGuestId !== user.id &&
       user.role !== 'ADMIN' &&
       user.role !== 'SUPER_ADMIN'
     ) {
@@ -44,20 +64,21 @@ export class DpoService {
         'Only the booking guest or an admin can initiate its payment',
       );
     }
-    if (booking.status === 'CANCELLED' || booking.status === 'EXPIRED') {
+    if (bookingStatus === 'CANCELLED' || bookingStatus === 'EXPIRED') {
       throw new BadRequestException(
         'This booking has been cancelled or has expired.',
       );
     }
+    if (paymentStatus === 'PAID') {
+      throw new BadRequestException('This booking has already been paid.');
+    }
     if (
-      booking.status === 'PENDING' &&
-      booking.expiresAt &&
-      booking.expiresAt < new Date()
+      bookingStatus === 'PENDING' &&
+      expiresAt &&
+      expiresAt < new Date()
     ) {
-      await this.prisma.booking.update({
-        where: { id: booking.id },
-        data: { status: 'EXPIRED' },
-      });
+      if (booking) await this.bookings.expireHold(booking.id);
+      else await this.packages.expireHold(packageBooking!.id);
       throw new BadRequestException(
         'Your 10-minute booking hold has expired. Please initiate a new booking.',
       );
@@ -74,8 +95,8 @@ export class DpoService {
       companyToken: this.companyToken,
       accountType: 'GENERAL',
       transaction: {
-        paymentAmount: (booking.amount / 100).toFixed(2),
-        paymentCurrency: booking.currency,
+        paymentAmount: (amount / 100).toFixed(2),
+        paymentCurrency: currency,
         companyRef: dto.bookingRef,
         customerFirstName: firstName,
         customerLastName: lastName,
@@ -96,24 +117,43 @@ export class DpoService {
 
       if (result?.transToken) {
         // Update booking with transToken
-        await this.prisma.booking.update({
-          where: { bookingRef: dto.bookingRef },
-          data: { transToken: result.transToken },
-        });
-
-        // Upsert payment record using the booking's UUID
-        await this.prisma.payment.upsert({
-          where: { bookingId: booking.id },
-          update: { providerRef: result.transToken, amount: booking.amount },
-          create: {
-            bookingId: booking.id,
-            userId: booking.guestId,
-            amount: booking.amount,
-            status: 'UNPAID' as PaymentStatus,
-            provider: 'DPO',
-            providerRef: result.transToken,
-          },
-        });
+        if (booking) {
+          await this.prisma.booking.update({
+            where: { bookingRef: dto.bookingRef },
+            data: { transToken: result.transToken },
+          });
+          await this.prisma.payment.upsert({
+            where: { bookingId: booking.id },
+            update: {
+              providerRef: result.transToken,
+              amount: booking.amount,
+              status: 'UNPAID',
+              method: null,
+              providerDetails: Prisma.JsonNull,
+              paidAt: null,
+            },
+            create: {
+              bookingId: booking.id,
+              userId: booking.guestId,
+              amount: booking.amount,
+              status: 'UNPAID' as PaymentStatus,
+              provider: 'DPO',
+              providerRef: result.transToken,
+            },
+          });
+        } else {
+          await this.prisma.packagePayment.update({
+            where: { packageBookingId: packageBooking!.id },
+            data: {
+              providerRef: result.transToken,
+              amount: packageBooking!.amount,
+              status: 'UNPAID',
+              method: null,
+              providerDetails: Prisma.JsonNull,
+              paidAt: null,
+            },
+          });
+        }
 
         return {
           success: true,
@@ -139,9 +179,17 @@ export class DpoService {
       where: { providerRef: transToken },
       include: { booking: true },
     });
-    if (!payment) throw new NotFoundException('Payment transaction not found');
+    const packagePayment = payment
+      ? null
+      : await this.prisma.packagePayment.findFirst({
+          where: { providerRef: transToken },
+          include: { packageBooking: true },
+        });
+    if (!payment && !packagePayment) throw new NotFoundException('Payment transaction not found');
+    const guestId = payment?.booking.guestId ?? packagePayment!.packageBooking.guestId;
+    const bookingRef = payment?.booking.bookingRef ?? packagePayment!.packageBooking.bookingRef;
     if (
-      payment.booking.guestId !== user.id &&
+      guestId !== user.id &&
       user.role !== 'ADMIN' &&
       user.role !== 'SUPER_ADMIN'
     ) {
@@ -164,42 +212,22 @@ export class DpoService {
         result?.transactionStatus === 'SUCCESSFUL'
       ) {
         status = 'completed';
-        if (payment) {
-          await this.prisma.payment.update({
-            where: { id: payment.id },
-            data: { status: 'PAID' as PaymentStatus },
-          });
-          await this.prisma.booking.update({
-            where: { id: payment.bookingId },
-            data: {
-              paymentStatus: 'PAID',
-              status: 'CONFIRMED',
-              expiresAt: null,
-            },
-          });
-          if (payment.booking) {
-            const guest = await this.prisma.user.findUnique({
-              where: { id: payment.userId },
-            });
-            if (guest) {
-              await this.notifications.sendPaymentReceipt(
-                guest.email,
-                guest.name,
-                payment.booking.bookingRef,
-                payment.amount,
-              );
-            }
-          }
-        }
+        await this.handleCallback({
+          ...result,
+          transToken,
+          status: 'SUCCESSFUL',
+          paymentMethod: result?.paymentMethod || result?.paymentType,
+        });
       } else if (result?.result !== '000') {
         status = 'failed';
+        await this.handleCallback({ ...result, transToken, status: 'FAILED' });
       }
 
       return {
         success: status === 'completed',
         transToken,
         status,
-        bookingRef: payment?.booking?.bookingRef || null,
+        bookingRef,
         ...result,
       };
     } catch (err: any) {
@@ -209,6 +237,21 @@ export class DpoService {
   }
 
   async handleCallback(payload: any): Promise<void> {
+    const { transToken, status } = payload || {};
+    if (!transToken) throw new BadRequestException('Invalid webhook payload');
+
+    await this.paymentQueue.add(
+      PAYMENT_CALLBACK_JOB,
+      { ...payload, transToken, status },
+      {
+        jobId: `payment-callback-${transToken}-${status || 'unknown'}`,
+        attempts: 8,
+        backoff: { type: 'exponential', delay: 1000 },
+      },
+    );
+  }
+
+  async processCallback(payload: any): Promise<void> {
     const { transToken, status } = payload;
 
     if (!transToken) throw new BadRequestException('Invalid webhook payload');
@@ -216,24 +259,19 @@ export class DpoService {
     const payment = await this.prisma.payment.findFirst({
       where: { providerRef: transToken },
       include: {
-        booking: {
-          include: {
-            guest: true,
-            stayBooking: {
-              include: { stayInventory: true },
-            },
-            experienceBooking: {
-              include: { experienceSlot: true },
-            },
-            transportBooking: {
-              include: { transportInventory: true },
-            },
-          },
-        },
+        booking: true,
       },
     });
 
     if (!payment) {
+      const packagePayment = await this.prisma.packagePayment.findFirst({
+        where: { providerRef: transToken },
+        include: { packageBooking: true },
+      });
+      if (packagePayment) {
+        await this.processPackageCallback(packagePayment, payload);
+        return;
+      }
       this.logger.error(`Payment not found for token: ${transToken}`);
       return;
     }
@@ -241,71 +279,119 @@ export class DpoService {
     const isSuccessful = status === 'SUCCESSFUL' || status === '000';
     const newStatus: PaymentStatus = isSuccessful ? 'PAID' : 'UNPAID';
 
-    await this.prisma.payment.update({
-      where: { id: payment.id },
-      data: { status: newStatus },
+    const now = new Date();
+    const transition = await this.prisma.$transaction(async (tx) => {
+      const currentPayment = await tx.payment.findUniqueOrThrow({
+        where: { id: payment.id },
+      });
+      const currentBooking = await tx.booking.findUnique({
+          where: { id: payment.bookingId },
+          select: { status: true, paymentStatus: true },
+        });
+      if (currentPayment.status === 'PAID') {
+        return currentBooking?.status === 'CONFIRMED' && currentBooking.paymentStatus === 'PAID'
+          ? ('paid' as const)
+          : ('late-paid' as const);
+      }
+      if (!isSuccessful && currentBooking?.status !== 'PENDING') {
+        return 'booking-not-pending' as const;
+      }
+
+      const bookingTransition = isSuccessful
+        ? await this.bookings.confirmPaidFromGateway(
+            tx,
+            payment.bookingId,
+            now,
+          )
+        : { count: 1 };
+
+      const accepted = bookingTransition.count === 1;
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          status: isSuccessful ? 'PAID' : 'UNPAID',
+          method:
+            payload.paymentMethod || payload.paymentType || payload.method || undefined,
+          providerDetails: payload,
+          paidAt: isSuccessful ? now : null,
+        },
+      });
+
+      if (isSuccessful && accepted) return 'paid' as const;
+      if (isSuccessful) return 'late-paid' as const;
+      if (!isSuccessful && accepted) return 'failed' as const;
+      return 'booking-not-pending' as const;
     });
 
-    if (isSuccessful) {
-      await this.prisma.booking.update({
-        where: { id: payment.bookingId },
-        data: {
-          paymentStatus: 'PAID',
-          status: 'CONFIRMED',
-          expiresAt: null,
-        },
-      });
-
-      if (payment.booking?.guest?.email) {
-        await this.notifications.sendPaymentReceipt(
-          payment.booking.guest.email,
-          payment.booking.guest.name,
-          payment.booking.bookingRef,
-          payment.amount,
-        );
-      }
-    } else if (payment.booking) {
-      await this.prisma.$transaction(async (tx) => {
-        await tx.booking.update({
-          where: { id: payment.bookingId },
-          data: {
-            paymentStatus: 'UNPAID',
-            status: 'CANCELLED',
-            expiresAt: null,
-          },
-        });
-
-        await this.restoreInventoryForBooking(tx, payment.booking);
-      });
-
-      if (payment.booking.guest?.email) {
-        await this.notifications.sendPaymentFailedNotification(
-          payment.booking.guest.email,
-          payment.booking.guest.name,
-          payment.booking.bookingRef,
-        );
-      }
+    if (transition === 'paid') {
+      await this.notifications.enqueueBookingPaid(payment.bookingId);
+      await this.notifications.enqueueInvoiceGeneration(payment.bookingId);
+    } else if (transition === 'late-paid') {
+      this.logger.error(
+        `Successful payment ${transToken} arrived after booking ${payment.bookingId} was no longer pending; it needs refund/reconciliation.`,
+      );
+      await this.notifications.enqueueLatePayment(payment.bookingId);
+    } else if (transition === 'failed') {
+      await this.notifications.enqueuePaymentFailed(payment.bookingId);
     }
 
-    this.logger.log(`Payment ${transToken} updated to ${newStatus}`);
+    this.logger.log(
+      `Payment ${transToken} recorded as ${newStatus}; transition=${transition}`,
+    );
   }
 
-  private async restoreInventoryForBooking(
-    tx: any,
-    booking: any,
-  ): Promise<void> {
-    if (
-      booking.transportBooking &&
-      booking.transportBooking.transportInventory
-    ) {
-      const seats = booking.transportBooking.seats ?? 1;
-      await tx.transportInventory.update({
-        where: { id: booking.transportBooking.transportInventory.id },
+  private async processPackageCallback(packagePayment: any, payload: any) {
+    const { transToken, status } = payload;
+    const isSuccessful = status === 'SUCCESSFUL' || status === '000';
+    const now = new Date();
+    const transition = await this.prisma.$transaction(async (tx) => {
+      const currentPayment = await tx.packagePayment.findUniqueOrThrow({
+        where: { id: packagePayment.id },
+      });
+      const currentBooking = await tx.packageBooking.findUnique({
+        where: { id: packagePayment.packageBookingId },
+        select: { status: true, paymentStatus: true },
+      });
+      if (currentPayment.status === 'PAID') {
+        return currentBooking?.status === 'CONFIRMED' && currentBooking.paymentStatus === 'PAID'
+          ? ('paid' as const)
+          : ('late-paid' as const);
+      }
+      if (!isSuccessful && currentBooking?.status !== 'PENDING') {
+        return 'booking-not-pending' as const;
+      }
+
+      const result = isSuccessful
+        ? await this.packages.confirmPaidFromGateway(
+            tx,
+            packagePayment.packageBookingId,
+            now,
+          )
+        : { count: 1 };
+      await tx.packagePayment.update({
+        where: { id: packagePayment.id },
         data: {
-          booked: { decrement: seats },
-          available: { increment: seats },
+          status: isSuccessful ? 'PAID' : 'UNPAID',
+          method: payload.paymentMethod || payload.paymentType || payload.method || undefined,
+          providerDetails: payload,
+          paidAt: isSuccessful ? now : null,
         },
       });
+      if (isSuccessful && result.count === 1) return 'paid' as const;
+      if (isSuccessful) return 'late-paid' as const;
+      if (currentBooking?.status === 'PENDING') return 'failed' as const;
+      return 'booking-not-pending' as const;
+    });
+
+    if (transition === 'paid') {
+      await this.notifications.enqueuePackageBookingPaid(packagePayment.packageBookingId);
+      await this.notifications.enqueuePackageInvoiceGeneration(packagePayment.packageBookingId);
+    } else if (transition === 'late-paid') {
+      this.logger.error(`Successful payment ${transToken} arrived after package booking ${packagePayment.packageBooking.bookingRef} expired.`);
+      await this.notifications.enqueuePackageLatePayment(packagePayment.packageBookingId);
+    } else if (transition === 'failed') {
+      await this.notifications.enqueuePackagePaymentFailed(packagePayment.packageBookingId);
     }
   }
+
 }

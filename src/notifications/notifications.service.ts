@@ -1,10 +1,26 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
-import { ZohoService, CheckoutInvoiceData } from '../zoho/zoho.service';
 import * as nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { NotificationType } from '@prisma/client';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import {
+  NOTIFICATION_EVENTS_QUEUE,
+  PAYMENT_FAILED_JOB,
+  PAYMENT_LATE_JOB,
+  PAYMENT_SUCCEEDED_JOB,
+  INVOICE_EVENTS_QUEUE,
+  EMAIL_EVENTS_QUEUE,
+  BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
+  INVOICE_READY_NOTIFICATION_JOB,
+  PACKAGE_PAYMENT_SUCCEEDED_JOB,
+  PACKAGE_PAYMENT_FAILED_JOB,
+  PACKAGE_PAYMENT_LATE_JOB,
+  PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
+  PACKAGE_INVOICE_READY_JOB,
+} from '../queues/queues.constants';
 
 // ─── Action label map (frontend relies on this) ───────────────────────────────
 const ACTION_LABELS: Record<string, string> = {
@@ -33,7 +49,12 @@ export class NotificationsService {
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
-    private readonly zoho: ZohoService,
+    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
+    private readonly notificationQueue: Queue,
+    @InjectQueue(INVOICE_EVENTS_QUEUE)
+    private readonly invoiceQueue: Queue,
+    @InjectQueue(EMAIL_EVENTS_QUEUE)
+    private readonly emailQueue: Queue,
   ) {
     if (config.get<string>('NODE_ENV') !== 'production') {
       this.logger.log(
@@ -79,6 +100,406 @@ export class NotificationsService {
       if (err) this.logger.error(`Mail transporter error: ${err.message}`);
       else this.logger.log('Mail transporter ready');
     });
+  }
+
+  async enqueueBookingPaid(bookingId: string) {
+    await this.notificationQueue.add(
+      PAYMENT_SUCCEEDED_JOB,
+      { bookingId },
+      { jobId: `paid-notification-${bookingId}` },
+    );
+  }
+
+  async enqueuePackageBookingPaid(packageBookingId: string) {
+    await this.notificationQueue.add(
+      PACKAGE_PAYMENT_SUCCEEDED_JOB,
+      { packageBookingId },
+      { jobId: `package-paid-notification-${packageBookingId}` },
+    );
+  }
+
+  async enqueuePackagePaymentFailed(packageBookingId: string) {
+    await this.notificationQueue.add(
+      PACKAGE_PAYMENT_FAILED_JOB,
+      { packageBookingId },
+      { jobId: `package-failed-notification-${packageBookingId}` },
+    );
+  }
+
+  async enqueuePackageLatePayment(packageBookingId: string) {
+    await this.notificationQueue.add(
+      PACKAGE_PAYMENT_LATE_JOB,
+      { packageBookingId },
+      { jobId: `package-late-payment-${packageBookingId}` },
+    );
+  }
+
+  async enqueuePackageHoldExpired(packageBookingId: string) {
+    await this.notificationQueue.add(
+      PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
+      { packageBookingId },
+      { jobId: `package-hold-expired-notification-${packageBookingId}` },
+    );
+  }
+
+  async processPackageBookingPaid(packageBookingId: string) {
+    const booking = await this.prisma.packageBooking.findUnique({
+      where: { id: packageBookingId },
+      include: { guest: true, package: true, bookings: { include: { host: true } } },
+    });
+    if (!booking || booking.paymentStatus !== 'PAID') return;
+    const recipients = new Map<string, { name: string; title: string; description: string }>();
+    recipients.set(booking.guestId, {
+      name: booking.guest.name,
+      title: `Package payment received — ${booking.bookingRef}`,
+      description: `Your payment for ${booking.package.title} is confirmed. The package inclusions are reserved.`,
+    });
+    for (const item of booking.bookings) {
+      recipients.set(item.hostId, {
+        name: item.host.name || 'Host',
+        title: `Package booking paid — ${booking.bookingRef}`,
+        description: `${booking.package.title} includes ${item.propertyId}; a guest booking is confirmed.`,
+      });
+    }
+    await Promise.all([...recipients].map(([userId, message]) =>
+      this.push(userId, 'BOOKING_CONFIRMED', message.title, message.description, {
+        actionUrl: userId === booking.guestId ? `/trips/${booking.bookingRef}` : '/host/bookings',
+        actionLabel: userId === booking.guestId ? 'View Package' : 'View Booking',
+        metadata: { bookingRef: booking.bookingRef, packageBookingId },
+      }),
+    ));
+  }
+
+  async processPackagePaymentFailed(packageBookingId: string) {
+    const booking = await this.prisma.packageBooking.findUnique({
+      where: { id: packageBookingId },
+      include: { package: true },
+    });
+    if (!booking || booking.status !== 'PENDING') return;
+    await this.push(booking.guestId, 'SYSTEM', `Package payment failed — ${booking.bookingRef}`,
+      `Payment for ${booking.package.title} was not completed. The package hold remains active until it expires.`,
+      { actionUrl: `/checkout/${booking.bookingRef}`, actionLabel: 'Retry Payment', metadata: { bookingRef: booking.bookingRef } });
+  }
+
+  async processPackageLatePayment(packageBookingId: string) {
+    const booking = await this.prisma.packageBooking.findUnique({
+      where: { id: packageBookingId },
+      include: { payment: true },
+    });
+    if (!booking || booking.payment?.status !== 'PAID') return;
+    await this.push(booking.guestId, 'SYSTEM', `Late package payment — ${booking.bookingRef}`,
+      'Your payment arrived after the package inventory hold expired. The package remains cancelled; please contact support for reconciliation.',
+      { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'View Package', metadata: { bookingRef: booking.bookingRef } });
+  }
+
+  async processPackageHoldExpired(packageBookingId: string) {
+    const booking = await this.prisma.packageBooking.findUnique({
+      where: { id: packageBookingId },
+      include: { package: true },
+    });
+    if (!booking || booking.status !== 'CANCELLED') return;
+    await this.push(booking.guestId, 'BOOKING_CANCELLED', `Package hold expired — ${booking.bookingRef}`,
+      `The payment window for ${booking.package.title} ended. All package inventory was released. Please book again.`,
+      { actionUrl: '/packages', actionLabel: 'Browse Packages', metadata: { bookingRef: booking.bookingRef } });
+  }
+
+  async enqueuePaymentFailed(bookingId: string) {
+    await this.notificationQueue.add(
+      PAYMENT_FAILED_JOB,
+      { bookingId },
+      { jobId: `failed-notification-${bookingId}` },
+    );
+  }
+
+  async enqueueLatePayment(bookingId: string) {
+    await this.notificationQueue.add(
+      PAYMENT_LATE_JOB,
+      { bookingId },
+      { jobId: `late-payment-${bookingId}` },
+    );
+  }
+
+  async processLatePayment(bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { guest: true, payment: true },
+    });
+    if (!booking || booking.payment?.status !== 'PAID') return;
+    await this.push(
+      booking.guestId,
+      'SYSTEM',
+      `Payment received after hold expired — ${booking.bookingRef}`,
+      'Your payment arrived after the inventory hold expired, so the booking remains cancelled. Please contact support to arrange reconciliation.',
+      { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef } },
+    );
+  }
+
+  async enqueueHoldExpired(bookingId: string) {
+    await this.notificationQueue.add(
+      BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
+      { bookingId },
+      { jobId: `hold-expired-notification-${bookingId}` },
+    );
+  }
+
+  async enqueueInvoiceReadyNotification(bookingId: string) {
+    await this.notificationQueue.add(
+      INVOICE_READY_NOTIFICATION_JOB,
+      { bookingId },
+      { jobId: `invoice-ready-notification-${bookingId}` },
+    );
+  }
+
+  async processInvoiceReady(bookingId: string, invoiceNumber?: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { guest: true, host: true, property: true },
+    });
+    if (!booking) return;
+    const invoiceLabel = invoiceNumber ? ` Invoice ${invoiceNumber} is ready.` : ' Your invoice is ready.';
+    await Promise.all([
+      this.push(
+        booking.guestId,
+        'BOOKING_CONFIRMED',
+        `Check-in invoice ready — ${booking.bookingRef}`,
+        `Your paid booking at ${booking.property.name} is ready for check-in.${invoiceLabel}`,
+        { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'Open Invoice', metadata: { bookingRef: booking.bookingRef, invoiceNumber } },
+      ),
+      this.push(
+        booking.hostId,
+        'BOOKING_CONFIRMED',
+        `Check-in invoice ready — ${booking.bookingRef}`,
+        `${booking.guest.name}'s paid booking at ${booking.property.name} has a check-in invoice.${invoiceLabel}`,
+        { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, invoiceNumber } },
+      ),
+    ]);
+  }
+
+  async enqueuePackageInvoiceGeneration(packageBookingId: string) {
+    await this.invoiceQueue.add(
+      'generate-package-invoice',
+      { packageBookingId },
+      { jobId: `package-invoice-${packageBookingId}` },
+    );
+  }
+
+  async enqueuePackageInvoiceReadyNotification(packageBookingId: string, invoiceNumber?: string) {
+    await this.notificationQueue.add(
+      PACKAGE_INVOICE_READY_JOB,
+      { packageBookingId, invoiceNumber },
+      { jobId: `package-invoice-ready-${packageBookingId}` },
+    );
+  }
+
+  async processPackageInvoiceReady(packageBookingId: string, invoiceNumber?: string) {
+    const booking = await this.prisma.packageBooking.findUnique({
+      where: { id: packageBookingId },
+      include: {
+        guest: true,
+        package: true,
+        bookings: { include: { host: true, property: true } },
+      },
+    });
+    if (!booking || booking.paymentStatus !== 'PAID') return;
+    const invoiceLabel = invoiceNumber ? ` Invoice ${invoiceNumber} is ready.` : ' The check-in invoice is ready.';
+    await this.push(
+      booking.guestId,
+      'BOOKING_CONFIRMED',
+      `Package invoice ready — ${booking.bookingRef}`,
+      `Your paid ${booking.package.title} package is ready for check-in.${invoiceLabel}`,
+      { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'Open Invoice', metadata: { bookingRef: booking.bookingRef, invoiceNumber } },
+    );
+    const hosts = new Map(booking.bookings.map((item) => [item.hostId, item]));
+    await Promise.all([...hosts.entries()].map(([hostId, item]) =>
+      this.push(
+        hostId,
+        'BOOKING_CONFIRMED',
+        `Package check-in invoice ready — ${booking.bookingRef}`,
+        `${booking.guest.name}'s package includes ${item.property.name}. Verify the package invoice when this inclusion checks in.${invoiceLabel}`,
+        { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, invoiceNumber, propertyId: item.propertyId } },
+      ),
+    ));
+    await this.enqueuePackageInvoiceEmail({
+      packageBookingId,
+      invoiceNumber,
+      invoiceUrl: (await this.prisma.packageInvoice.findUnique({ where: { packageBookingId } }))?.invoiceUrl || undefined,
+    });
+  }
+
+  async enqueuePackageInvoiceEmail(data: {
+    packageBookingId: string;
+    invoiceNumber?: string;
+    invoiceUrl?: string;
+  }) {
+    await this.emailQueue.add('email-package-invoice', data, {
+      jobId: `package-invoice-email-${data.packageBookingId}`,
+    });
+  }
+
+  async processPackageInvoiceEmail(data: {
+    packageBookingId: string;
+    invoiceNumber?: string;
+    invoiceUrl?: string;
+  }) {
+    const booking = await this.prisma.packageBooking.findUnique({
+      where: { id: data.packageBookingId },
+      include: {
+        guest: true,
+        package: true,
+        bookings: { include: { host: true } },
+      },
+    });
+    if (!booking) return;
+    const recipients = new Map<string, { name: string; role: 'guest' | 'host' }>();
+    recipients.set(booking.guest.email, { name: booking.guest.name, role: 'guest' });
+    for (const item of booking.bookings) {
+      recipients.set(item.host.email, { name: item.host.name || 'Host', role: 'host' });
+    }
+    await Promise.all([...recipients.entries()].map(([email, recipient]) =>
+      this.sendInvoiceReadyEmail(
+        email,
+        recipient.name,
+        booking.bookingRef,
+        booking.package.title,
+        data.invoiceNumber,
+        data.invoiceUrl,
+      ),
+    ));
+  }
+
+  async enqueueInvoiceGeneration(bookingId: string) {
+    await this.invoiceQueue.add(
+      'generate-invoice',
+      { bookingId },
+      { jobId: `invoice-${bookingId}` },
+    );
+  }
+
+  async enqueueInvoiceEmail(data: {
+    bookingId: string;
+    invoiceNumber?: string;
+    invoiceUrl?: string;
+  }) {
+    await this.emailQueue.add('email-invoice', data, {
+      jobId: `invoice-email-${data.bookingId}`,
+    });
+  }
+
+  async processInvoiceEmail(data: {
+    bookingId: string;
+    invoiceNumber?: string;
+    invoiceUrl?: string;
+  }) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: data.bookingId },
+      include: { guest: true, host: true, property: true },
+    });
+    if (!booking) return;
+    await Promise.all([
+      this.sendInvoiceReadyEmail(booking.guest.email, booking.guest.name, booking.bookingRef, booking.property.name, data.invoiceNumber, data.invoiceUrl),
+      this.sendInvoiceReadyEmail(booking.host.email, booking.host.name || 'Host', booking.bookingRef, booking.property.name, data.invoiceNumber, data.invoiceUrl),
+    ]);
+  }
+
+  private async sendInvoiceReadyEmail(
+    to: string,
+    name: string,
+    bookingRef: string,
+    propertyName: string,
+    invoiceNumber?: string,
+    invoiceUrl?: string,
+  ) {
+    await this.send(
+      to,
+      `Your check-in invoice — ${bookingRef} | Nearby Escapes`,
+      this.tpl({
+        name,
+        heading: 'Your booking invoice is ready',
+        body: `<p>Your paid booking at <strong>${propertyName}</strong> is confirmed. Use this invoice when checking in.</p><p>Booking reference: <strong>${bookingRef}</strong>${invoiceNumber ? `<br>Invoice: <strong>${invoiceNumber}</strong>` : ''}</p>`,
+        ctaLabel: 'Open Invoice',
+        ctaUrl: invoiceUrl || `${this.frontendUrl()}/trips/${bookingRef}`,
+      }),
+    );
+  }
+
+  async processBookingPaid(bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        guest: true,
+        host: true,
+        property: true,
+        stayBooking: true,
+        experienceBooking: true,
+        transportBooking: true,
+      },
+    });
+    if (!booking || booking.status !== 'CONFIRMED') return;
+
+    const dateLabel = booking.stayBooking
+      ? `${booking.stayBooking.checkIn.toISOString().slice(0, 10)} – ${booking.stayBooking.checkOut.toISOString().slice(0, 10)}`
+      : booking.experienceBooking
+        ? booking.experienceBooking.date.toISOString().slice(0, 10)
+        : booking.transportBooking?.date.toISOString().slice(0, 10) || 'Scheduled';
+    const guestUserId = booking.guestId;
+    const hostUserId = booking.hostId;
+    await this.push(
+      guestUserId,
+      'BOOKING_CONFIRMED',
+      `Booking Paid — ${booking.bookingRef}`,
+      `Your booking at ${booking.property.name} for ${dateLabel} is confirmed and ready for check-in. Amount paid: ${booking.currency} ${(booking.amount / 100).toFixed(2)}.`,
+      { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, amount: booking.amount } },
+    );
+    await this.push(
+      hostUserId,
+      'BOOKING_CONFIRMED',
+      `Booking Paid — ${booking.bookingRef}`,
+      `${booking.guest.name}'s booking at ${booking.property.name} is paid and confirmed for ${dateLabel}. Amount: ${booking.currency} ${(booking.amount / 100).toFixed(2)}.`,
+      { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, guestName: booking.guest.name, amount: booking.amount } },
+    );
+
+  }
+
+  async processPaymentFailed(bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { guest: true, host: true, property: true },
+    });
+    if (!booking || booking.status !== 'PENDING') return;
+    await this.push(
+      booking.guestId,
+      'SYSTEM',
+      `Payment attempt failed — ${booking.bookingRef}`,
+      'The payment was not completed. Your inventory hold remains active until the 10-minute booking window ends.',
+      { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'Retry Payment', metadata: { bookingRef: booking.bookingRef } },
+    );
+    await this.sendPaymentFailedNotification(
+      booking.guest.email,
+      booking.guest.name,
+      booking.bookingRef,
+    );
+  }
+
+  async processHoldExpired(bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { guest: true, property: true },
+    });
+    if (!booking || booking.status !== 'CANCELLED') return;
+    await this.push(
+      booking.guestId,
+      'BOOKING_CANCELLED',
+      `Booking hold expired — ${booking.bookingRef}`,
+      'The 10-minute payment window ended, so the booking was cancelled and inventory released. Please try again.',
+      { actionUrl: '/bookings', actionLabel: 'Book Again', metadata: { bookingRef: booking.bookingRef } },
+    );
+    await this.push(
+      booking.hostId,
+      'BOOKING_CANCELLED',
+      `Unpaid booking cancelled — ${booking.bookingRef}`,
+      `The unpaid booking for ${booking.property.name} expired and its inventory was released.`,
+      { actionUrl: '/host/bookings', actionLabel: 'View Bookings', metadata: { bookingRef: booking.bookingRef } },
+    );
   }
 
   // ────────────────────────────────────────────────────────────────────────────
@@ -872,66 +1293,13 @@ export class NotificationsService {
         name,
         heading: 'Payment Failed',
         body: `
-        <p>Your payment for booking <strong>${bookingRef}</strong> was not successful.</p>
-        <p>Your booking has been cancelled. Please try again with a valid payment method.</p>
+        <p>Your payment attempt for booking <strong>${bookingRef}</strong> was not completed.</p>
+        <p>Your 10-minute inventory hold is still active. Please retry payment before it expires.</p>
         `,
         ctaLabel: 'Book Again',
         ctaUrl: `${this.frontendUrl()}/bookings`,
       }),
     );
-  }
-
-  /**
-   * After checkout (booking marked COMPLETED), create a Zoho Invoice and
-   * email it directly to the guest. Falls back gracefully when Zoho
-   * integration is disabled or misconfigured.
-   */
-  async sendInvoiceAfterCheckout(booking: any): Promise<void> {
-    if (!this.zoho.isEnabled()) {
-      this.logger.log(
-        'Zoho invoice integration is not enabled – skipping invoice creation.',
-      );
-      return;
-    }
-
-    const guest = booking.guest;
-    if (!guest?.email || !guest?.name) {
-      this.logger.warn(
-        `Cannot send Zoho invoice: guest email/name missing for booking ${booking.bookingRef}`,
-      );
-      return;
-    }
-
-    const stay = booking.stayBooking;
-    const invoiceData: CheckoutInvoiceData = {
-      bookingRef: booking.bookingRef,
-      amount: booking.amount,
-      currency: booking.currency || 'ZMW',
-      guestEmail: guest.email,
-      guestName: guest.name,
-      guestPhone: guest.phone ?? guest.phoneNumber,
-      propertyName: booking.property?.name || 'Nearby Escapes Property',
-      checkIn: stay?.checkIn,
-      checkOut: stay?.checkOut,
-      guests: stay?.guests,
-    };
-
-    try {
-      const result = await this.zoho.createInvoiceAndSend(invoiceData);
-      if (result.success) {
-        this.logger.log(
-          `Zoho invoice created and sent for booking ${booking.bookingRef} — invoice: ${result.invoice_number}`,
-        );
-      } else {
-        this.logger.warn(
-          `Zoho invoice creation was not successful for booking ${booking.bookingRef}: ${result.error}`,
-        );
-      }
-    } catch (err: any) {
-      this.logger.error(
-        `Zoho invoice dispatch failed for booking ${booking.bookingRef}: ${err.message}`,
-      );
-    }
   }
 
   async sendTestEmail(to: string, customMessage?: string) {

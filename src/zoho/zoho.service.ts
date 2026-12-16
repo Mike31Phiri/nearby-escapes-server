@@ -60,6 +60,7 @@ export interface CheckoutInvoiceData {
   propertyName: string;
   checkIn?: Date | string | null;
   checkOut?: Date | string | null;
+  serviceDate?: Date | string | null;
   guests?: number;
 }
 
@@ -254,6 +255,32 @@ export class ZohoService {
     }
   }
 
+  async createInvoiceRecord(
+    data: CheckoutInvoiceData,
+  ): Promise<ZohoInvoiceResult> {
+    if (!this.isEnabled()) {
+      return { success: false, error: 'Zoho integration not configured' };
+    }
+    await this.getAccessToken();
+    try {
+      const contactId = await this.findOrCreateContact(data);
+      const invoice = await this.createInvoice(contactId, data);
+      if (!invoice?.invoice_id) {
+        return { success: false, error: 'Zoho returned no invoice ID' };
+      }
+      return {
+        success: true,
+        invoice_id: invoice.invoice_id,
+        invoice_number: invoice.invoice_number,
+        invoice_url: invoice.invoice_url,
+      };
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Zoho invoice creation failed';
+      this.logger.error(`Zoho invoice creation failed: ${errorMessage}`);
+      return { success: false, error: errorMessage };
+    }
+  }
+
   private async findOrCreateContact(
     data: CheckoutInvoiceData,
   ): Promise<string> {
@@ -355,18 +382,21 @@ export class ZohoService {
     customerId: string,
     data: CheckoutInvoiceData,
   ): Promise<ZohoInvoice | null> {
-    const amount = Math.round(data.amount / 100);
+    const amount = data.amount / 100;
     const checkInStr = data.checkIn
       ? new Date(data.checkIn).toISOString().split('T')[0]
       : '';
     const checkOutStr = data.checkOut
       ? new Date(data.checkOut).toISOString().split('T')[0]
       : '';
+    const serviceDateStr = data.serviceDate
+      ? new Date(data.serviceDate).toISOString().split('T')[0]
+      : '';
 
     const lineItems: ZohoLineItem[] = [
       {
         name: data.propertyName || 'Accommodation Booking',
-        description: `Booking ${data.bookingRef} | Check-in: ${checkInStr} | Check-out: ${checkOutStr} | Guests: ${data.guests ?? 1}`,
+        description: `Booking ${data.bookingRef} | ${checkInStr ? `Check-in: ${checkInStr} | Check-out: ${checkOutStr}` : `Service date: ${serviceDateStr || 'To be confirmed'}`} | Guests: ${data.guests ?? 1}`,
         quantity: 1,
         rate: amount,
       },
@@ -377,8 +407,8 @@ export class ZohoService {
       date: new Date().toISOString().split('T')[0],
       reference_number: data.bookingRef,
       line_items: lineItems,
-      terms: 'Payment due upon receipt.',
-      notes: `Thank you for choosing Nearby Escapes. Your invoice for booking ${data.bookingRef} is ready.`,
+      terms: 'Paid in full through Nearby Escapes. Present this invoice at check-in.',
+      notes: `Payment has been received by Nearby Escapes for booking ${data.bookingRef}. This invoice is proof of payment.`,
     };
 
     const response = await this.apiClient.post<ZohoInvoiceResponse>(

@@ -1,4 +1,7 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+jest.mock('@nestjs/bullmq', () => ({
+  InjectQueue: () => () => undefined,
+}));
+
 import { BookingsService } from './bookings.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -12,6 +15,8 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
       booking: {
         findFirst: jest.fn(),
         update: jest.fn(),
+        findUnique: jest.fn(),
+        findUniqueOrThrow: jest.fn(),
       },
       user: {
         findUnique: jest.fn(),
@@ -19,16 +24,36 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
       notification: {
         create: jest.fn().mockResolvedValue({ id: 'notif_1' }),
       },
+      invoice: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
       payout: {
-        create: jest.fn(),
+        upsert: jest.fn().mockResolvedValue({ id: 'payout_1', status: 'PENDING' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
+    prisma.$transaction = jest.fn((callback: any) =>
+      callback({
+        booking: {
+          update: prisma.booking.update,
+          findUniqueOrThrow: prisma.booking.findUniqueOrThrow,
+        },
+        invoice: { updateMany: prisma.invoice.updateMany },
+        payout: {
+          upsert: prisma.payout.upsert,
+          updateMany: prisma.payout.updateMany,
+        },
+        stayBooking: { updateMany: jest.fn() },
+        stayInventory: { updateMany: jest.fn() },
+      }),
+    );
     notifications = {
       sendBookingStatusUpdate: jest.fn(),
     };
     service = new BookingsService(
       prisma as PrismaService,
       notifications as any,
+      { add: jest.fn() } as any,
     );
   });
 
@@ -44,6 +69,17 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
     property: { name: 'Zambezi River Sun Lodge', hostId: 'host_1' },
     host: { id: 'host_1' },
     checkedInAt: null,
+    stayBooking: null,
+    experienceBooking: null,
+    transportBooking: null,
+    invoice: {
+      id: 'invoice_1',
+      status: 'GENERATED',
+      invoiceNumber: 'INV-001',
+      providerId: 'zoho_001',
+      verifiedAt: null,
+      verifiedByHostId: null,
+    },
     payout: null,
   };
 
@@ -51,10 +87,23 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
     prisma.booking.findFirst.mockResolvedValue(mockBooking);
     prisma.user.findUnique.mockResolvedValue({ id: 'host_1', role: 'HOST' });
 
-    const result = await service.checkIn('b_123', 'host_1');
+    const result = await service.checkIn('b_123', 'host_1', {
+      invoiceNumber: 'INV-001',
+      payoutMethod: 'MOBILE_MONEY',
+      payoutDestination: { phoneNumber: '+260971234567' },
+    });
 
     expect(result.checkInPending).toBe(true);
-    expect(result.autoConfirmHours).toBe(24);
+    expect(result.message).toContain('Waiting for guest confirmation');
+    expect(prisma.payout.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          method: 'MOBILE_MONEY',
+          destinationDetails: { phoneNumber: '+260971234567' },
+          status: 'PENDING',
+        }),
+      }),
+    );
     expect(prisma.notification.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -66,58 +115,36 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
     );
   });
 
-  it('Step 2: Guest confirms check-in, updates status to CHECKED_IN and releases payout', async () => {
-    prisma.booking.findFirst.mockResolvedValue(mockBooking);
-    prisma.user.findUnique.mockResolvedValue({ id: 'guest_1', role: 'GUEST' });
-    prisma.payout.create.mockResolvedValue({
+  it('Step 2: Guest confirms arrival and timestamps the pending payout request', async () => {
+    const payout = {
       id: 'payout_1',
-      amount: 100000,
-      commission: 15000,
+      status: 'PENDING',
       netAmount: 85000,
-      status: 'PROCESSING',
-      method: 'BANK_TRANSFER',
+      method: 'MOBILE_MONEY',
+      destinationDetails: { phoneNumber: '+260971234567' },
+    };
+    prisma.booking.findFirst.mockResolvedValue({
+      ...mockBooking,
+      invoice: { ...mockBooking.invoice, verifiedAt: new Date(), verifiedByHostId: 'host_1' },
+      payout,
     });
-    prisma.booking.update.mockResolvedValue({
+    prisma.user.findUnique.mockResolvedValue({ id: 'guest_1', role: 'GUEST' });
+    prisma.booking.findUniqueOrThrow.mockResolvedValue({
       ...mockBooking,
       status: 'CHECKED_IN',
-      checkedInAt: new Date(),
+      payout,
     });
 
     const result = await service.confirmCheckIn('b_123', 'guest_1');
 
-    expect(result.payout!.netAmount).toBe(85000);
-    expect(result.payout!.commission).toBe(15000);
-    expect(prisma.payout.create).toHaveBeenCalledWith(
+    expect(result.booking.status).toBe('checked_in');
+    expect(result.payout.status).toBe('pending');
+    expect(prisma.booking.update).toHaveBeenCalled();
+    expect(prisma.payout.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({
-          hostId: 'host_1',
-          amount: 100000,
-          commission: 15000,
-          netAmount: 85000,
-        }),
+        where: { bookingId: 'b_123', status: 'PENDING' },
+        data: expect.objectContaining({ requestedAt: expect.any(Date) }),
       }),
     );
-  });
-
-  it('24h Fallback: Auto-confirm triggers without guest userId and releases payout', async () => {
-    prisma.booking.findFirst.mockResolvedValue(mockBooking);
-    prisma.payout.create.mockResolvedValue({
-      id: 'payout_auto',
-      amount: 100000,
-      commission: 15000,
-      netAmount: 85000,
-      status: 'PROCESSING',
-      method: 'BANK_TRANSFER',
-    });
-    prisma.booking.update.mockResolvedValue({
-      ...mockBooking,
-      status: 'CHECKED_IN',
-      checkedInAt: new Date(),
-    });
-
-    const result = await service.confirmCheckIn('b_123', undefined, true);
-
-    expect(result.message).toContain('auto-confirmed after 24 hours');
-    expect(result.payout!.netAmount).toBe(85000);
   });
 });

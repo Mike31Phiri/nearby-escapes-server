@@ -1,5 +1,6 @@
 import * as dotenv from 'dotenv';
 dotenv.config();
+process.env.NODE_ENV ||= 'development';
 
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
@@ -13,9 +14,17 @@ import { PrismaService } from './prisma/prisma.service';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  const port = process.env.PORT || '3000';
   const allowedOrigins = new Set(
-    (process.env.FRONTEND_URL || 'http://localhost:3001')
-      .split(',')
+    [
+      process.env.FRONTEND_URL || 'http://localhost:3001',
+      process.env.CORS_ORIGIN,
+      process.env.APP_URL,
+      `http://localhost:${port}`,
+      `http://127.0.0.1:${port}`,
+    ]
+      .filter((value): value is string => Boolean(value))
+      .flatMap((value) => value.split(','))
       .map((origin) => origin.trim())
       .filter(Boolean)
       .map((origin) =>
@@ -89,7 +98,6 @@ async function bootstrap() {
     });
   }
 
-  const port = process.env.PORT || 3000;
   await app.listen(port, '0.0.0.0');
   console.log(`Application is running on port ${port}`);
 }

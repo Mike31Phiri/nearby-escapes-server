@@ -6,6 +6,9 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { UploadsModule } from '../uploads/uploads.module';
+import { HostApplicationsController } from './host-applications.controller';
+import { HostApplicationsService } from './host-applications.service';
 
 import { RolesGuard } from './guards/roles.guard';
 
@@ -13,6 +16,7 @@ import { RolesGuard } from './guards/roles.guard';
   imports: [
     PassportModule,
     NotificationsModule,
+    UploadsModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (config: ConfigService) => ({
@@ -22,8 +26,8 @@ import { RolesGuard } from './guards/roles.guard';
       inject: [ConfigService],
     }),
   ],
-  providers: [AuthService, JwtStrategy, RolesGuard],
-  controllers: [AuthController],
+  providers: [AuthService, HostApplicationsService, JwtStrategy, RolesGuard],
+  controllers: [AuthController, HostApplicationsController],
   exports: [AuthService, JwtModule, PassportModule, RolesGuard],
 })
 export class AuthModule {}

@@ -11,65 +11,130 @@ datasource db {
 // ─────────────────────────────────────────────
 
 model User {
-  id                     String             @id @default(uuid())
-  name                   String
-  email                  String             @unique
-  password               String
-  phone                  String?
-  avatar                 String?
-  role                   Role               @default(GUEST)
-  isVerified             Boolean            @default(false)
-  verificationStatus     VerificationStatus @default(PENDING)
-  verificationCode       String?
-  verificationCodeExpiry DateTime?
-  resetToken             String?            @unique
-  resetTokenExpiry       DateTime?
-  refreshToken           String?
-  authTokenVersion       Int                @default(0)
-  createdAt              DateTime           @default(now())
-  updatedAt              DateTime           @updatedAt
-  deletedAt              DateTime?
-  activityLogs           ActivityLog[]
-  bookingsAsGuest        Booking[]          @relation("GuestBookings")
-  bookingsAsHost         Booking[]          @relation("HostBookings")
-  stayDateBlocks         StayDateBlock[]    @relation("StayDateBlockCreator")
-  notifications          Notification[]
-  payments               Payment[]
-  payouts                Payout[]
-  createdPolicies        Policy[]           @relation("CreatedPolicies")
-  createdPolicyVersions  PolicyVersion[]    @relation("CreatedPolicyVersions")
-  properties             Property[]
-  reviews                Review[]
-  wishlist               Wishlist?
-  raisedDisputes         Dispute[]          @relation("RaisedDisputes")
+  id                       String             @id @default(uuid())
+  name                     String
+  email                    String             @unique
+  password                 String
+  phone                    String?
+  avatar                   String?
+  role                     Role               @default(GUEST)
+  isVerified               Boolean            @default(false)
+  verificationStatus       VerificationStatus @default(PENDING)
+  verificationCode         String?
+  verificationCodeExpiry   DateTime?
+  resetToken               String?            @unique
+  resetTokenExpiry         DateTime?
+  refreshToken             String?
+  authTokenVersion         Int                @default(0)
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+  deletedAt                DateTime?
+  activityLogs             ActivityLog[]
+  bookingsAsGuest          Booking[]          @relation("GuestBookings")
+  bookingsAsHost           Booking[]          @relation("HostBookings")
+  stayDateBlocks           StayDateBlock[]    @relation("StayDateBlockCreator")
+  notifications            Notification[]
+  payments                 Payment[]
+  packagePayments          PackagePayment[]
+  payouts                  Payout[]
+  createdPolicies          Policy[]           @relation("CreatedPolicies")
+  createdPolicyVersions    PolicyVersion[]    @relation("CreatedPolicyVersions")
+  properties               Property[]
+  hostApplications         HostApplication[]  @relation("HostApplicationApplicant")
+  reviewedHostApplications HostApplication[]  @relation("HostApplicationReviewer")
+  packagesCreated          Package[]          @relation("PackageCreator")
+  packageBookings          PackageBooking[]   @relation("PackageGuest")
+  reviews                  Review[]
+  wishlist                 Wishlist?
+  raisedDisputes           Dispute[]          @relation("RaisedDisputes")
+}
+
+model HostApplication {
+  id                         String                    @id @default(uuid())
+  applicantId                String
+  businessName               String
+  businessType               String
+  businessRegistrationNumber String?
+  taxIdentificationNumber    String?
+  registeredAddress          String
+  contactPhone               String?
+  businessDescription        String?
+  status                     HostApplicationStatus     @default(PENDING)
+  reviewNotes                String?
+  reviewedById               String?
+  reviewedAt                 DateTime?
+  createdAt                  DateTime                  @default(now())
+  updatedAt                  DateTime                  @updatedAt
+  applicant                  User                      @relation("HostApplicationApplicant", fields: [applicantId], references: [id], onDelete: Cascade)
+  reviewer                   User?                     @relation("HostApplicationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  documents                  HostApplicationDocument[]
+  locations                  HostApplicationLocation[]
+
+  @@index([applicantId, status, createdAt])
+  @@index([status, createdAt])
+  @@index([reviewedById])
+}
+
+model HostApplicationDocument {
+  id               String                      @id @default(uuid())
+  applicationId    String
+  type             HostApplicationDocumentType
+  name             String
+  originalFileName String
+  objectKey        String
+  mimeType         String
+  size             Int
+  createdAt        DateTime                    @default(now())
+  application      HostApplication             @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@unique([applicationId, objectKey])
+  @@index([applicationId, type])
+}
+
+model HostApplicationLocation {
+  id            String          @id @default(uuid())
+  applicationId String
+  name          String
+  address       String
+  district      String?
+  province      String?
+  country       String          @default("Zambia")
+  latitude      Float?
+  longitude     Float?
+  createdAt     DateTime        @default(now())
+  application   HostApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@index([province, district])
 }
 
 model Property {
-  id              String                  @id @default(uuid())
-  hostId          String
-  type            PropertyType
-  status          PropertyStatus          @default(ACTIVE)
-  name            String
-  description     String?                 @default("")
-  location        String?                 @default("")
-  currency        String                  @default("ZMW")
-  createdAt       DateTime                @default(now())
-  updatedAt       DateTime                @updatedAt
-  deletedAt       DateTime?
-  draftData       Json?
-  draftStep       Int?                    @default(1)
-  bookings        Booking[]
-  experiences     Experience[]
-  recommendations PropertyRecommendation[]
-  tags            PropertyTag[]
-  host            User                    @relation(fields: [hostId], references: [id])
-  amenities       PropertyAmenity[]
-  images          PropertyImage[]
-  rules           PropertyRule[]
-  reviews         Review[]
-  stays           Stay[]
-  transports      Transport[]
-  wishlistItems   WishlistItem[]
+  id                String                   @id @default(uuid())
+  hostId            String
+  type              PropertyType
+  status            PropertyStatus           @default(ACTIVE)
+  name              String
+  description       String?                  @default("")
+  location          String?                  @default("")
+  currency          String                   @default("ZMW")
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  deletedAt         DateTime?
+  draftData         Json?
+  draftStep         Int?                     @default(1)
+  bookings          Booking[]
+  experiences       Experience[]
+  recommendations   PropertyRecommendation[]
+  tags              PropertyTag[]
+  host              User                     @relation(fields: [hostId], references: [id])
+  amenities         PropertyAmenity[]
+  images            PropertyImage[]
+  rules             PropertyRule[]
+  reviews           Review[]
+  stays             Stay[]
+  transports        Transport[]
+  wishlistItems     WishlistItem[]
+  packageInclusions PackageInclusion[]
 
   @@index([status, deletedAt])
   @@index([type])
@@ -84,28 +149,29 @@ model Property {
 /// Stay — the lodging section of a Property.
 /// unitType (Chalet, Villa, etc.) and rate (base price per night) belong here.
 model Stay {
-  id           String                  @id @default(uuid())
-  propertyId   String
-  name         String
-  unitType     StayUnitType            @default(STANDARD_ROOM) // CHALET | APARTMENT | VILLA | COTTAGE | SUITE …
-  rate         Int                     @default(0) // base price per night
-  description  String?
-  isActive     Boolean                 @default(true)
-  createdAt    DateTime                @default(now())
-  updatedAt    DateTime                @updatedAt
-  deletedAt    DateTime?
-   // Capacity inventory ledger (linked by stayId)
-   inventory    StayInventory[]
-   dateBlocks   StayDateBlock[]
-   // Bookings
-   stayBookings StayBooking[]
-   // Images
-   images       StayImage[]
-   // Metadata & Policies (bedrooms, house rules, cancellation, etc.)
-   policies        PropertyPolicy[]
-   recommendations PropertyRecommendation[]
-   tags            PropertyTag[]
-   property        Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  id                String                   @id @default(uuid())
+  propertyId        String
+  name              String
+  unitType          StayUnitType             @default(STANDARD_ROOM) // CHALET | APARTMENT | VILLA | COTTAGE | SUITE …
+  rate              Int                      @default(0) // base price per night
+  description       String?
+  isActive          Boolean                  @default(true)
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  deletedAt         DateTime?
+  // Capacity inventory ledger (linked by stayId)
+  inventory         StayInventory[]
+  dateBlocks        StayDateBlock[]
+  // Bookings
+  stayBookings      StayBooking[]
+  packageInclusions PackageInclusion[]
+  // Images
+  images            StayImage[]
+  // Metadata & Policies (bedrooms, house rules, cancellation, etc.)
+  policies          PropertyPolicy[]
+  recommendations   PropertyRecommendation[]
+  tags              PropertyTag[]
+  property          Property                 @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@index([propertyId, unitType])
 }
@@ -116,9 +182,9 @@ model Stay {
 model StayInventory {
   id           String          @id @default(uuid())
   stayId       String
-  total        Int             // total number of this unit type
+  total        Int // total number of this unit type
   booked       Int             @default(0)
-  available    Int             // total - booked; kept in sync
+  available    Int // total - booked; kept in sync
   status       InventoryStatus @default(AVAILABLE)
   isActive     Boolean         @default(true)
   createdAt    DateTime        @default(now())
@@ -132,20 +198,20 @@ model StayInventory {
 }
 
 model StayDateBlock {
-  id          String                @id @default(uuid())
-  blockGroupId String                @default(uuid())
-  stayId      String
-  startDate   DateTime              @db.Date
-  endDate     DateTime              @db.Date
-  checkInAt   DateTime?
-  checkOutAt  DateTime?
-  reason      String                @default("OFFLINE_BOOKING")
-  status      StayDateBlockStatus   @default(ACTIVE)
-  createdById String?
-  createdAt   DateTime              @default(now())
-  completedAt DateTime?
-  stay        Stay                  @relation(fields: [stayId], references: [id], onDelete: Cascade)
-  createdBy   User?                 @relation("StayDateBlockCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  id           String              @id @default(uuid())
+  blockGroupId String              @default(uuid())
+  stayId       String
+  startDate    DateTime            @db.Date
+  endDate      DateTime            @db.Date
+  checkInAt    DateTime?
+  checkOutAt   DateTime?
+  reason       String              @default("OFFLINE_BOOKING")
+  status       StayDateBlockStatus @default(ACTIVE)
+  createdById  String?
+  createdAt    DateTime            @default(now())
+  completedAt  DateTime?
+  stay         Stay                @relation(fields: [stayId], references: [id], onDelete: Cascade)
+  createdBy    User?               @relation("StayDateBlockCreator", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([stayId, status, startDate, endDate])
   @@index([status, endDate])
@@ -159,33 +225,35 @@ model StayDateBlock {
 /// Experience — the experiences section of a Property.
 /// experienceType (Cultural, Adventure, etc.) and rate (base price per participant) belong here.
 model Experience {
-  id                   String                  @id @default(uuid())
-  propertyId           String
-  name                 String
-  experienceType       ExperienceType          @default(ADVENTURE) // ENTERTAINMENT | CULTURAL | ADVENTURE | NATURE …
-  rate                 Int                     @default(0) // price per participant
-  overview             String?
-  meetingPoint         String?
-  meetingPointAddress  String?
-  exclusions           String[]                @default([])
-  itinerary            Json?
-  additionalInfo       String[]                @default([])
-  isActive             Boolean                 @default(true)
-  createdAt            DateTime                @default(now())
-  updatedAt            DateTime                @updatedAt
-  deletedAt            DateTime?
-   // First-class time slots (e.g. 10-13hrs, 15-17hrs)
-   slots                ExperienceSlot[]
-   // Bookings (via time slots)
-   experienceBookings   ExperienceBooking[]
-   // Images
-   images               ExperienceImage[]
-   // Metadata
-   inclusions           String[]                @default([])
-   policies             PropertyPolicy[]
-   recommendations      PropertyRecommendation[]
-   tags                 PropertyTag[]
-   property             Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  id                  String                   @id @default(uuid())
+  propertyId          String
+  name                String
+  experienceType      ExperienceType           @default(ADVENTURE) // ENTERTAINMENT | CULTURAL | ADVENTURE | NATURE …
+  rate                Int                      @default(0) // price per participant
+  overview            String?
+  meetingPoint        String?
+  meetingPointAddress String?
+  exclusions          String[]                 @default([])
+  itinerary           Json?
+  additionalInfo      String[]                 @default([])
+  isActive            Boolean                  @default(true)
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  deletedAt           DateTime?
+  // First-class time slots (e.g. 10-13hrs, 15-17hrs)
+  slots               ExperienceSlot[]
+  priceTiers          ExperiencePriceTier[]
+  // Bookings (via time slots)
+  experienceBookings  ExperienceBooking[]
+  packageInclusions   PackageInclusion[]
+  // Images
+  images              ExperienceImage[]
+  // Metadata
+  inclusions          String[]                 @default([])
+  policies            PropertyPolicy[]
+  recommendations     PropertyRecommendation[]
+  tags                PropertyTag[]
+  property            Property                 @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@index([propertyId, experienceType])
 }
@@ -196,22 +264,36 @@ model Experience {
 model ExperienceSlot {
   id                 String              @id @default(uuid())
   experienceId       String
-  startTime          String              // e.g. "10:00"
-  endTime            String              // e.g. "13:00"
-  label              String?             // e.g. "Morning Session (10:00 - 13:00)"
-  maxCapacity        Int                 // spots per slot (e.g. 12)
+  startTime          String // e.g. "10:00"
+  endTime            String // e.g. "13:00"
+  label              String? // e.g. "Morning Session (10:00 - 13:00)"
+  maxCapacity        Int // spots per slot (e.g. 12)
   booked             Int                 @default(0)
-  available          Int                 // maxCapacity - booked; kept in sync
+  available          Int // maxCapacity - booked; kept in sync
   status             InventoryStatus     @default(AVAILABLE)
   isActive           Boolean             @default(true)
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   deletedAt          DateTime?
   experienceBookings ExperienceBooking[]
+  packageInclusions  PackageInclusion[]
   experience         Experience          @relation(fields: [experienceId], references: [id], onDelete: Cascade)
 
   @@index([experienceId, status])
   @@index([experienceId, available])
+}
+
+/// A participant price that applies to the whole party once the threshold is met.
+model ExperiencePriceTier {
+  id           String     @id @default(uuid())
+  experienceId String
+  minGuests    Int
+  rate         Int // per participant, in Ngwee
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  experience   Experience @relation(fields: [experienceId], references: [id], onDelete: Cascade)
+
+  @@unique([experienceId, minGuests])
 }
 
 // ─────────────────────────────────────────────
@@ -221,36 +303,37 @@ model ExperienceSlot {
 /// Transport — the transport section of a Property.
 /// routeType, tripType, and rate belong here.
 model Transport {
-  id                String                  @id @default(uuid())
+  id                String                   @id @default(uuid())
   propertyId        String
   name              String
-  rentalType        String?                 // e.g. "seat_based", "private_hire", "charter" (from API payload)
-  routeType         String?                 // e.g. "inter_city", "local", "airport_transfer" (from API payload)
-  tripType          TripType                @default(ONE_WAY) // ONE_WAY | ROUND_TRIP
-  rate              Int                     @default(0) // base rate (per seat or whole vehicle)
-  vehicleType       String?                 // e.g. "bus", "minivan", "sedan", "suv", "boat" (from API payload)
+  rentalType        String? // e.g. "seat_based", "private_hire", "charter" (from API payload)
+  routeType         String? // e.g. "inter_city", "local", "airport_transfer" (from API payload)
+  tripType          TripType                 @default(ONE_WAY) // ONE_WAY | ROUND_TRIP
+  rate              Int                      @default(0) // base rate (per seat or whole vehicle)
+  vehicleType       String? // e.g. "bus", "minivan", "sedan", "suv", "boat" (from API payload)
   description       String?
-  from              String?                 // departure point
-  to                String?                 // destination
-  returnFrom        String?                 // for ROUND_TRIP: return departure point
-  returnTo          String?                 // for ROUND_TRIP: return destination
-  departureTime     String?                 // e.g. "07:00"
-  returnTime        String?                 // for ROUND_TRIP: e.g. "17:00"
-  isActive          Boolean                 @default(true)
-  createdAt         DateTime                @default(now())
-  updatedAt         DateTime                @updatedAt
+  from              String? // departure point
+  to                String? // destination
+  returnFrom        String? // for ROUND_TRIP: return departure point
+  returnTo          String? // for ROUND_TRIP: return destination
+  departureTime     String? // e.g. "07:00"
+  returnTime        String? // for ROUND_TRIP: e.g. "17:00"
+  isActive          Boolean                  @default(true)
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
   deletedAt         DateTime?
-   // Capacity ledger (linked by transportId)
-   inventory         TransportInventory[]
-   // Bookings
-   transportBookings TransportBooking[]
-   // Images
-   images            TransportImage[]
-   // Metadata
-   policies          PropertyPolicy[]
-   recommendations   PropertyRecommendation[]
-   tags              PropertyTag[]
-   property          Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  // Capacity ledger (linked by transportId)
+  inventory         TransportInventory[]
+  // Bookings
+  transportBookings TransportBooking[]
+  packageInclusions PackageInclusion[]
+  // Images
+  images            TransportImage[]
+  // Metadata
+  policies          PropertyPolicy[]
+  recommendations   PropertyRecommendation[]
+  tags              PropertyTag[]
+  property          Property                 @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@index([propertyId, tripType])
 }
@@ -260,18 +343,18 @@ model Transport {
 /// For PRIVATE_HIRE: totalSeats = number of vehicles available (e.g. 1 or fleet count).
 /// `booked` + `available` = `totalSeats` — kept in sync by the service layer.
 model TransportInventory {
-  id             String              @id @default(uuid())
-  transportId    String
-  totalSeats     Int                 // seat capacity (or vehicle count if PRIVATE_HIRE)
-  booked         Int                 @default(0)
-  available      Int                 // totalSeats - booked; kept in sync
-  status         InventoryStatus     @default(AVAILABLE)
-  isActive       Boolean             @default(true)
-  createdAt      DateTime            @default(now())
-  updatedAt      DateTime            @updatedAt
-  deletedAt      DateTime?
+  id                String             @id @default(uuid())
+  transportId       String
+  totalSeats        Int // seat capacity (or vehicle count if PRIVATE_HIRE)
+  booked            Int                @default(0)
+  available         Int // totalSeats - booked; kept in sync
+  status            InventoryStatus    @default(AVAILABLE)
+  isActive          Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  deletedAt         DateTime?
   transportBookings TransportBooking[]
-  transport      Transport           @relation(fields: [transportId], references: [id], onDelete: Cascade)
+  transport         Transport          @relation(fields: [transportId], references: [id], onDelete: Cascade)
 
   @@index([transportId, status])
   @@index([transportId, available])
@@ -288,23 +371,23 @@ model PropertyImage {
 }
 
 model StayImage {
-  id      String @id @default(uuid())
-  stayId  String
-  url     String
-  altText String?
-  sortOrder Int  @default(0)
-  stay    Stay   @relation(fields: [stayId], references: [id], onDelete: Cascade)
+  id        String  @id @default(uuid())
+  stayId    String
+  url       String
+  altText   String?
+  sortOrder Int     @default(0)
+  stay      Stay    @relation(fields: [stayId], references: [id], onDelete: Cascade)
 
   @@index([stayId, sortOrder])
 }
 
 model ExperienceImage {
-  id            String     @id @default(uuid())
-  experienceId  String
-  url           String
-  altText       String?
-  sortOrder     Int        @default(0)
-  experience    Experience @relation(fields: [experienceId], references: [id], onDelete: Cascade)
+  id           String     @id @default(uuid())
+  experienceId String
+  url          String
+  altText      String?
+  sortOrder    Int        @default(0)
+  experience   Experience @relation(fields: [experienceId], references: [id], onDelete: Cascade)
 
   @@index([experienceId, sortOrder])
 }
@@ -340,7 +423,6 @@ model PropertyRule {
   @@index([propertyId])
 }
 
-
 // ─────────────────────────────────────────────
 // BOOKINGS  (header + type-specific detail)
 // ─────────────────────────────────────────────
@@ -348,58 +430,67 @@ model PropertyRule {
 /// Booking header — one row per booking regardless of type.
 /// Payments, cancellations, and guest history all query this table.
 model Booking {
-  id              String        @id @default(uuid())
-  bookingRef      String        @unique
-  propertyId      String
-  guestId         String
-  hostId          String
-  type            BookingType   @default(STAY) // STAY | EXPERIENCE | TRANSPORT
-  status          BookingStatus @default(PENDING)
-  amount          Int
-  currency        String        @default("ZMW")
-  paymentStatus   PaymentStatus @default(UNPAID)
-  transToken      String?
-  customerName    String
-  customerPhone   String
-  customerEmail   String?
-  specialRequests String?
-  refundAmount    Int?          @default(0)
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
-  expiresAt       DateTime?
+  id                             String             @id @default(uuid())
+  bookingRef                     String             @unique
+  propertyId                     String
+  guestId                        String
+  hostId                         String
+  type                           BookingType        @default(STAY) // STAY | EXPERIENCE | TRANSPORT
+  status                         BookingStatus      @default(PENDING)
+  amount                         Int
+  currency                       String             @default("ZMW")
+  paymentStatus                  PaymentStatus      @default(UNPAID)
+  transToken                     String?
+  customerName                   String
+  customerPhone                  String
+  customerEmail                  String?
+  specialRequests                String?
+  refundAmount                   Int?               @default(0)
+  createdAt                      DateTime           @default(now())
+  updatedAt                      DateTime           @updatedAt
+  expiresAt                      DateTime?
+  packageBookingId               String?
+  packageInclusionId             String?
+  packageInvoiceVerifiedAt       DateTime?
+  packageInvoiceVerifiedByHostId String?
   // Type-specific detail (exactly one will be set)
-  stayBooking       StayBooking?
-  experienceBooking ExperienceBooking?
-  transportBooking  TransportBooking?
+  stayBooking                    StayBooking?
+  experienceBooking              ExperienceBooking?
+  transportBooking               TransportBooking?
   // Relations
-  guest     User      @relation("GuestBookings", fields: [guestId], references: [id])
-  host      User      @relation("HostBookings", fields: [hostId], references: [id])
-  property  Property  @relation(fields: [propertyId], references: [id])
-  payment   Payment?
-  payout    Payout?
-  disputes  Dispute[]
+  guest                          User               @relation("GuestBookings", fields: [guestId], references: [id])
+  host                           User               @relation("HostBookings", fields: [hostId], references: [id])
+  property                       Property           @relation(fields: [propertyId], references: [id])
+  payment                        Payment?
+  payout                         Payout?
+  invoice                        Invoice?
+  disputes                       Dispute[]
+  packageBooking                 PackageBooking?    @relation(fields: [packageBookingId], references: [id], onDelete: Cascade)
+  packageInclusion               PackageInclusion?  @relation(fields: [packageInclusionId], references: [id], onDelete: SetNull)
 
   @@index([guestId, status, createdAt])
   @@index([hostId, status, createdAt])
   @@index([propertyId, type, status])
   @@index([type, status])
+  @@index([packageBookingId, status])
 }
 
 /// Stay-specific booking detail.
 /// Links to the exact unit type (StayInventory) booked, e.g. the Chalet or Apartment.
 model StayBooking {
-  id               String        @id @default(uuid())
-  bookingId        String        @unique
-  stayId           String        // parent Stay listing
-  stayInventoryId  String        // specific unit type booked (Chalet, Apartment, etc.)
-  checkIn          DateTime
-  checkOut         DateTime
-  guests           Int           @default(1)
-  checkedInAt      DateTime?
-  checkedOutAt     DateTime?
-  booking          Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  stay             Stay          @relation(fields: [stayId], references: [id])
-  stayInventory    StayInventory @relation(fields: [stayInventoryId], references: [id])
+  id              String        @id @default(uuid())
+  bookingId       String        @unique
+  stayId          String // parent Stay listing
+  stayInventoryId String // specific unit type booked (Chalet, Apartment, etc.)
+  checkIn         DateTime
+  checkOut        DateTime
+  guests          Int           @default(1)
+  units           Int           @default(1)
+  checkedInAt     DateTime?
+  checkedOutAt    DateTime?
+  booking         Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  stay            Stay          @relation(fields: [stayId], references: [id])
+  stayInventory   StayInventory @relation(fields: [stayInventoryId], references: [id])
 
   @@index([stayId, checkIn, checkOut])
   @@index([stayInventoryId, checkIn, checkOut])
@@ -410,10 +501,11 @@ model StayBooking {
 model ExperienceBooking {
   id               String         @id @default(uuid())
   bookingId        String         @unique
-  experienceId     String         // parent Experience listing
-  experienceSlotId String         // specific time slot booked (10-13hrs, 15-17hrs)
+  experienceId     String // parent Experience listing
+  experienceSlotId String // specific time slot booked (10-13hrs, 15-17hrs)
   date             DateTime
   guests           Int            @default(1)
+  ratePerGuest     Int            @default(0) // price snapshot in Ngwee at booking time
   booking          Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   experience       Experience     @relation(fields: [experienceId], references: [id])
   experienceSlot   ExperienceSlot @relation(fields: [experienceSlotId], references: [id])
@@ -427,10 +519,10 @@ model ExperienceBooking {
 model TransportBooking {
   id                   String             @id @default(uuid())
   bookingId            String             @unique
-  transportId          String             // parent Transport listing
-  transportInventoryId String             // specific inventory ledger booked
+  transportId          String // parent Transport listing
+  transportInventoryId String // specific inventory ledger booked
   date                 DateTime
-  seats                Int                @default(1)   // seats booked (or 1 if PRIVATE_HIRE)
+  seats                Int                @default(1) // seats booked (or 1 if PRIVATE_HIRE)
   booking              Booking            @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   transport            Transport          @relation(fields: [transportId], references: [id])
   transportInventory   TransportInventory @relation(fields: [transportInventoryId], references: [id])
@@ -449,6 +541,9 @@ model Payment {
   status           PaymentStatus @default(UNPAID)
   provider         String?
   providerRef      String?
+  method           String?
+  providerDetails  Json?
+  paidAt           DateTime?
   receiptUrl       String?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
@@ -456,21 +551,163 @@ model Payment {
   user             User          @relation(fields: [userId], references: [id])
 }
 
+model Invoice {
+  id               String    @id @default(uuid())
+  bookingId        String    @unique
+  provider         String
+  providerId       String?
+  invoiceNumber    String?
+  invoiceUrl       String?
+  status           String    @default("GENERATED")
+  verifiedAt       DateTime?
+  verifiedByHostId String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  booking          Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([provider, invoiceNumber])
+}
+
+model Package {
+  id            String             @id @default(uuid())
+  slug          String             @unique
+  title         String
+  description   String
+  overview      String?
+  imageUrl      String?
+  pricePerGuest Int
+  currency      String             @default("ZMW")
+  status        PackageStatus      @default(DRAFT)
+  createdById   String
+  publishedAt   DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  deletedAt     DateTime?
+  createdBy     User               @relation("PackageCreator", fields: [createdById], references: [id])
+  inclusions    PackageInclusion[]
+  bookings      PackageBooking[]
+
+  @@index([status, deletedAt, publishedAt])
+}
+
+/// A fixed property/unit in an admin-curated package itinerary.
+model PackageInclusion {
+  id                 String               @id @default(uuid())
+  packageId          String
+  propertyId         String
+  type               PackageInclusionType
+  stayId             String?
+  experienceId       String?
+  experienceSlotId   String?
+  transportId        String?
+  title              String
+  details            String?
+  dayOffset          Int                  @default(0)
+  nights             Int?
+  units              Int                  @default(1)
+  maxGuestsPerUnit   Int?
+  hostPayoutPerGuest Int
+  sortOrder          Int                  @default(0)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  package            Package              @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  property           Property             @relation(fields: [propertyId], references: [id])
+  stay               Stay?                @relation(fields: [stayId], references: [id])
+  experience         Experience?          @relation(fields: [experienceId], references: [id])
+  experienceSlot     ExperienceSlot?      @relation(fields: [experienceSlotId], references: [id])
+  transport          Transport?           @relation(fields: [transportId], references: [id])
+  bookings           Booking[]
+
+  @@index([packageId, sortOrder])
+  @@index([propertyId])
+  @@index([stayId])
+  @@index([experienceId, experienceSlotId])
+  @@index([transportId])
+}
+
+/// One paid package order with ordinary Booking rows for each reserved inclusion.
+model PackageBooking {
+  id            String          @id @default(uuid())
+  bookingRef    String          @unique
+  packageId     String
+  guestId       String
+  guests        Int
+  startDate     DateTime        @db.Date
+  amount        Int
+  currency      String          @default("ZMW")
+  status        BookingStatus   @default(PENDING)
+  paymentStatus PaymentStatus   @default(UNPAID)
+  expiresAt     DateTime?
+  customerName  String
+  customerPhone String
+  customerEmail String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  package       Package         @relation(fields: [packageId], references: [id])
+  guest         User            @relation("PackageGuest", fields: [guestId], references: [id])
+  bookings      Booking[]
+  payment       PackagePayment?
+  invoice       PackageInvoice?
+
+  @@index([guestId, status, createdAt])
+  @@index([packageId, status])
+  @@index([status, expiresAt])
+}
+
+model PackagePayment {
+  id               String         @id @default(uuid())
+  packageBookingId String         @unique
+  userId           String
+  amount           Int
+  status           PaymentStatus  @default(UNPAID)
+  provider         String?
+  providerRef      String?
+  method           String?
+  providerDetails  Json?
+  paidAt           DateTime?
+  receiptUrl       String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  packageBooking   PackageBooking @relation(fields: [packageBookingId], references: [id], onDelete: Cascade)
+  user             User           @relation(fields: [userId], references: [id])
+
+  @@index([providerRef])
+}
+
+model PackageInvoice {
+  id               String         @id @default(uuid())
+  packageBookingId String         @unique
+  provider         String
+  providerId       String?
+  invoiceNumber    String?
+  invoiceUrl       String?
+  status           String         @default("GENERATED")
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  packageBooking   PackageBooking @relation(fields: [packageBookingId], references: [id], onDelete: Cascade)
+
+  @@index([provider, invoiceNumber])
+}
+
 model Payout {
-  id          String       @id @default(uuid())
-  hostId      String
-  amount      Int
-  commission  Int?
-  netAmount   Int?
-  period      String?
-  status      PayoutStatus @default(PENDING)
-  method      String?
-  bookingRefs String[]
-  processedAt DateTime?
-  createdAt   DateTime     @default(now())
-  bookingId   String?      @unique
-  booking     Booking?     @relation(fields: [bookingId], references: [id])
-  host        User         @relation(fields: [hostId], references: [id])
+  id                 String       @id @default(uuid())
+  hostId             String
+  amount             Int
+  commission         Int?
+  netAmount          Int?
+  period             String?
+  status             PayoutStatus @default(PENDING)
+  method             String?
+  destinationDetails Json?
+  providerRef        String?
+  providerDetails    Json?
+  requestedAt        DateTime?
+  bookingRefs        String[]
+  processedAt        DateTime?
+  createdAt          DateTime     @default(now())
+  bookingId          String?      @unique
+  booking            Booking?     @relation(fields: [bookingId], references: [id])
+  host               User         @relation(fields: [hostId], references: [id])
 }
 
 model Review {
@@ -581,19 +818,19 @@ model Setting {
 }
 
 model PropertyPolicy {
-  id           String                @id @default(uuid())
+  id           String                 @id @default(uuid())
   stayId       String?
   experienceId String?
   transportId  String?
   category     PropertyPolicyCategory @default(OTHER)
   title        String
   body         String
-  sortOrder    Int                   @default(0)
-  createdAt    DateTime              @default(now())
-  updatedAt    DateTime              @updatedAt
-  experience   Experience?           @relation(fields: [experienceId], references: [id], onDelete: Cascade)
-  stay         Stay?                 @relation(fields: [stayId], references: [id], onDelete: Cascade)
-  transport    Transport?            @relation(fields: [transportId], references: [id], onDelete: Cascade)
+  sortOrder    Int                    @default(0)
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+  experience   Experience?            @relation(fields: [experienceId], references: [id], onDelete: Cascade)
+  stay         Stay?                  @relation(fields: [stayId], references: [id], onDelete: Cascade)
+  transport    Transport?             @relation(fields: [transportId], references: [id], onDelete: Cascade)
 
   @@index([stayId])
   @@index([experienceId])
@@ -704,6 +941,20 @@ enum Role {
   SUPER_ADMIN
 }
 
+enum HostApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum HostApplicationDocumentType {
+  PACRA_REGISTRATION
+  TPIN_CERTIFICATE
+  OPERATING_LICENSE
+  INSURANCE
+  OTHER
+}
+
 enum PropertyType {
   STAY
   EXPERIENCE
@@ -719,6 +970,18 @@ enum PropertyStatus {
 }
 
 enum BookingType {
+  STAY
+  EXPERIENCE
+  TRANSPORT
+}
+
+enum PackageStatus {
+  DRAFT
+  PUBLISHED
+  INACTIVE
+}
+
+enum PackageInclusionType {
   STAY
   EXPERIENCE
   TRANSPORT
@@ -876,27 +1139,27 @@ enum StayUnitType {
 
 /// Experience types for Experience inventory (the bookable experience categories).
 enum ExperienceType {
-  ENTERTAINMENT   // live shows, concerts, performances
-  CULTURAL        // village tours, heritage sites, traditions
-  ADVENTURE       // hiking, zip-lining, rock climbing
-  NATURE          // bird watching, botanical tours, game walks
-  CULINARY        // cooking classes, food tours, wine tasting
-  WELLNESS        // spa, yoga, meditation retreats
-  SPORT           // kayaking, cycling, horse riding
-  EDUCATIONAL     // guided museum, historical walks
-  WILDLIFE        // safaris, game drives, animal encounters
-  PHOTOGRAPHY     // landscape, portrait, nature photography tours
+  ENTERTAINMENT // live shows, concerts, performances
+  CULTURAL // village tours, heritage sites, traditions
+  ADVENTURE // hiking, zip-lining, rock climbing
+  NATURE // bird watching, botanical tours, game walks
+  CULINARY // cooking classes, food tours, wine tasting
+  WELLNESS // spa, yoga, meditation retreats
+  SPORT // kayaking, cycling, horse riding
+  EDUCATIONAL // guided museum, historical walks
+  WILDLIFE // safaris, game drives, animal encounters
+  PHOTOGRAPHY // landscape, portrait, nature photography tours
   OTHER
 }
 
 /// Route/service types for Transport inventory.
 enum TransportRouteType {
-  INTER_CITY       // e.g. Lusaka → Livingstone
-  LOCAL            // within a town or city
-  REGIONAL         // between nearby provinces/districts
+  INTER_CITY // e.g. Lusaka → Livingstone
+  LOCAL // within a town or city
+  REGIONAL // between nearby provinces/districts
   AIRPORT_TRANSFER // airport pick-up / drop-off
   SAFARI_GAME_DRIVE
-  TOUR             // scheduled sightseeing tour
+  TOUR // scheduled sightseeing tour
   OTHER
 }
 

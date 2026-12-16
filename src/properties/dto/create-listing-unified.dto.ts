@@ -13,7 +13,10 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { ExperienceSlotInputDto } from './create-experience.dto';
+import {
+  ExperienceGuestPriceTierDto,
+  ExperienceSlotInputDto,
+} from './create-experience.dto';
 
 export class StayUnitItemDto {
   @ApiPropertyOptional({ example: 'unit-1' })
@@ -130,6 +133,13 @@ export class ExperienceDetailsDto {
   @IsOptional()
   @IsString()
   overview?: string;
+
+  @ApiPropertyOptional({ type: [ExperienceGuestPriceTierDto], example: [{ minGuests: 10, rate: 25000 }] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ExperienceGuestPriceTierDto)
+  guestPriceTiers?: ExperienceGuestPriceTierDto[];
 
   @ApiPropertyOptional({ example: 'WILDLIFE', enum: ['ENTERTAINMENT', 'CULTURAL', 'ADVENTURE', 'NATURE', 'CULINARY', 'WELLNESS', 'SPORT', 'EDUCATIONAL', 'WILDLIFE', 'PHOTOGRAPHY', 'OTHER'] })
   @IsOptional()

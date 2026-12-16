@@ -16,6 +16,9 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ZohoModule } from './zoho/zoho.module';
 import { PoliciesModule } from './policies/policies.module';
 import { DisputesModule } from './disputes/disputes.module';
+import { QueuesModule } from './queues/queues.module';
+import { InvoicesModule } from './invoices/invoices.module';
+import { PackagesModule } from './packages/packages.module';
 /*The consolidation of all the modules */
 @Module({
   imports: [
@@ -35,6 +38,9 @@ import { DisputesModule } from './disputes/disputes.module';
     ZohoModule,
     PoliciesModule,
     DisputesModule,
+    QueuesModule,
+    InvoicesModule,
+    PackagesModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

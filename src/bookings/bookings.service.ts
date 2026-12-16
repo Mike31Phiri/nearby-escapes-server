@@ -16,11 +16,17 @@ import {
 } from './dto/guest-bookings.dto';
 import { GuestBookingItemDto } from './dto/guest-bookings.dto';
 import { HostCancelReservationResponseDto } from './dto/host-cancel.dto';
+import { ConfirmCheckInDto } from './dto/confirm-check-in.dto';
+import { Prisma } from '@prisma/client';
 import { BookingStatus, PropertyStatus } from '@prisma/client';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { BOOKING_EVENTS_QUEUE, BOOKING_HOLD_EXPIRED_JOB } from '../queues/queues.constants';
 import {
   formatBooking,
   groupBookingsByCategory,
   toGuestBookingItem,
+  toGuestPackageBookingItem,
 } from './bookings.mapper';
 
 const BOOKING_REFERENCE_LOCK_KEY = 94721531;
@@ -30,6 +36,7 @@ export class BookingsService {
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
+    @InjectQueue(BOOKING_EVENTS_QUEUE) private bookingEventsQueue: Queue,
   ) {}
 
   private readonly logger = new Logger(BookingsService.name);
@@ -120,7 +127,10 @@ export class BookingsService {
           },
         },
         stays: { where: { deletedAt: null, isActive: true } },
-        experiences: { where: { deletedAt: null, isActive: true } },
+        experiences: {
+          where: { deletedAt: null, isActive: true },
+          include: { priceTiers: { orderBy: { minGuests: 'asc' } } },
+        },
         transports: { where: { deletedAt: null, isActive: true } },
       },
     });
@@ -146,7 +156,10 @@ export class BookingsService {
             },
           },
           stays: { where: { deletedAt: null, isActive: true } },
-          experiences: { where: { deletedAt: null, isActive: true } },
+          experiences: {
+            where: { deletedAt: null, isActive: true },
+            include: { priceTiers: { orderBy: { minGuests: 'asc' } } },
+          },
           transports: { where: { deletedAt: null, isActive: true } },
         },
       });
@@ -162,7 +175,10 @@ export class BookingsService {
               },
             },
             stays: { where: { deletedAt: null } },
-            experiences: { where: { deletedAt: null } },
+            experiences: {
+              where: { deletedAt: null },
+              include: { priceTiers: { orderBy: { minGuests: 'asc' } } },
+            },
             transports: { where: { deletedAt: null } },
           },
         });
@@ -333,7 +349,10 @@ export class BookingsService {
         throw new ConflictException('This property has no active experience units.');
       }
       experienceId = exp.id;
-      unitPrice = exp.rate;
+      const applicableTier = [...exp.priceTiers]
+        .filter((tier) => dto.guests >= tier.minGuests)
+        .sort((a, b) => b.minGuests - a.minGuests)[0];
+      unitPrice = applicableTier?.rate ?? exp.rate;
 
       if (!dto.date) {
         throw new BadRequestException(
@@ -403,7 +422,7 @@ export class BookingsService {
 
         let stayInv: (typeof stayInventories)[number] | undefined;
         for (const inventory of stayInventories) {
-          const overlappingBookings = await tx.stayBooking.count({
+          const overlappingBookings = await tx.stayBooking.aggregate({
             where: {
               stayInventoryId: inventory.id,
               checkIn: { lt: stayCheckOutAt },
@@ -415,9 +434,10 @@ export class BookingsService {
                 ],
               },
             },
+            _sum: { units: true },
           });
 
-          if (overlappingBookings < inventory.total) {
+          if ((overlappingBookings._sum.units ?? 0) < inventory.total) {
             stayInv = inventory;
             break;
           }
@@ -580,6 +600,7 @@ export class BookingsService {
             experienceSlotId: slotId,
             date: experienceDate,
             guests: dto.guests,
+            ratePerGuest: unitPrice,
           },
         });
       } else if (property.type === 'TRANSPORT' && transportId) {
@@ -637,6 +658,19 @@ export class BookingsService {
       });
     });
 
+
+    if (booking.status === 'PENDING' && booking.expiresAt) {
+      const delay = Math.max(0, booking.expiresAt.getTime() - Date.now());
+      await this.bookingEventsQueue
+        .add(
+          BOOKING_HOLD_EXPIRED_JOB,
+          { bookingId: booking.id },
+          { jobId: `hold-expiry-${booking.id}`, delay },
+        )
+        .catch((err: Error) =>
+          this.logger.error(`Could not schedule booking hold expiry: ${err.message}`),
+        );
+    }
 
     const listingName = property.name;
     const checkInStr = dto.checkIn
@@ -705,6 +739,9 @@ export class BookingsService {
       },
     });
     if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.packageBookingId) {
+      throw new BadRequestException('Package inclusions must be cancelled or released together through the package booking.');
+    }
     if (booking.guestId !== userId) throw new ForbiddenException();
     if (booking.status !== 'PENDING') {
       throw new BadRequestException('Only pending holds can be released');
@@ -724,11 +761,31 @@ export class BookingsService {
     return { success: true, message: 'Hold released successfully' };
   }
 
+  async confirmPaidFromGateway(
+    tx: any,
+    bookingId: string,
+    paidAt: Date,
+  ): Promise<{ count: number }> {
+    return tx.booking.updateMany({
+      where: {
+        id: bookingId,
+        status: 'PENDING',
+        expiresAt: { gt: paidAt },
+      },
+      data: {
+        paymentStatus: 'PAID',
+        status: 'CONFIRMED',
+        expiresAt: null,
+      },
+    });
+  }
+
   async getGuestBookingsGrouped(
     userId: string,
   ): Promise<GuestBookingsGroupedDto> {
-    const bookings = await this.prisma.booking.findMany({
-      where: { guestId: userId },
+    const [bookings, packageBookings] = await Promise.all([
+      this.prisma.booking.findMany({
+      where: { guestId: userId, packageBookingId: null },
       include: {
         property: {
           include: {
@@ -742,10 +799,28 @@ export class BookingsService {
         transportBooking: true,
       },
       orderBy: { createdAt: 'desc' },
-    });
+      }),
+      this.prisma.packageBooking.findMany({
+        where: { guestId: userId },
+        include: {
+          package: {
+            include: {
+              inclusions: {
+                orderBy: { sortOrder: 'asc' },
+                include: { property: { select: { location: true } } },
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
 
     const todayStr = new Date().toISOString().slice(0, 10);
-    const items = bookings.map((booking) => toGuestBookingItem(booking, todayStr));
+    const items = [
+      ...bookings.map((booking) => toGuestBookingItem(booking, todayStr)),
+      ...packageBookings.map((booking) => toGuestPackageBookingItem(booking, todayStr)),
+    ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const grouped = groupBookingsByCategory(items);
 
     return {
@@ -838,9 +913,21 @@ export class BookingsService {
             status: true,
             provider: true,
             providerRef: true,
+            method: true,
+            paidAt: true,
             receiptUrl: true,
             createdAt: true,
             updatedAt: true,
+          },
+        },
+        invoice: {
+          select: {
+            id: true,
+            provider: true,
+            invoiceNumber: true,
+            invoiceUrl: true,
+            status: true,
+            createdAt: true,
           },
         },
       },
@@ -869,14 +956,17 @@ export class BookingsService {
       provider: booking.payment.provider,
       transactionReference: booking.payment.providerRef,
       receiptUrl: booking.payment.receiptUrl,
-      paidAt: booking.payment.updatedAt,
+      method: booking.payment.method,
+      paidAt: booking.payment.paidAt || booking.payment.updatedAt,
       issuedAt: booking.payment.createdAt,
+      invoice: booking.invoice,
     };
   }
 
   async findMyBookings(userId: string, role?: string) {
-    const where: any =
-      role === 'host' ? { hostId: userId } : { guestId: userId };
+    const where: any = role === 'host'
+      ? { hostId: userId }
+      : { guestId: userId, packageBookingId: null };
     const bookings = await this.prisma.booking.findMany({
       where,
       include: {
@@ -888,7 +978,73 @@ export class BookingsService {
       },
       orderBy: { createdAt: 'desc' },
     });
-    return bookings.map((booking) => formatBooking(booking));
+    const items = bookings.map((booking) => formatBooking(booking));
+    if (role === 'host') return items;
+
+    const packageBookings = await this.prisma.packageBooking.findMany({
+      where: { guestId: userId },
+      include: {
+        package: {
+          include: {
+            inclusions: {
+              orderBy: { sortOrder: 'asc' },
+              include: {
+                property: { include: { images: { orderBy: { sortOrder: 'asc' }, take: 1 } } },
+              },
+            },
+          },
+        },
+        payment: true,
+        invoice: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return [
+      ...items,
+      ...packageBookings.map((booking) => this.formatPackageBookingForList(booking)),
+    ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  private formatPackageBookingForList(booking: any) {
+    const holdActive =
+      booking.status === 'PENDING' &&
+      booking.expiresAt &&
+      new Date(booking.expiresAt).getTime() > Date.now();
+    return {
+      id: booking.id,
+      bookingRef: booking.bookingRef,
+      type: 'package',
+      status: booking.status.toLowerCase(),
+      amount: booking.amount,
+      amountFormatted: `K${(booking.amount / 100).toFixed(2)}`,
+      currency: booking.currency,
+      paymentStatus: booking.payment?.status?.toLowerCase() || booking.paymentStatus.toLowerCase(),
+      hold: {
+        isHoldActive: Boolean(holdActive),
+        expiresAt: booking.expiresAt?.toISOString() || null,
+        expiresInSeconds: holdActive ? Math.max(0, Math.floor((booking.expiresAt.getTime() - Date.now()) / 1000)) : 0,
+      },
+      package: {
+        id: booking.package.id,
+        slug: booking.package.slug,
+        title: booking.package.title,
+        imageUrl: booking.package.imageUrl,
+        pricePerGuestNgwee: booking.package.pricePerGuest,
+      },
+      property: {
+        id: booking.package.id,
+        name: booking.package.title,
+        vertical: 'package',
+        location: booking.package.inclusions.map((item: any) => item.property.location).filter(Boolean).join(' · '),
+        image: booking.package.imageUrl || booking.package.inclusions[0]?.property.images?.[0]?.url || null,
+      },
+      guests: booking.guests,
+      dates: { startDate: booking.startDate.toISOString().slice(0, 10) },
+      guest: { id: booking.guestId, name: booking.customerName, email: booking.customerEmail, phone: booking.customerPhone },
+      invoice: booking.invoice ? { invoiceNumber: booking.invoice.invoiceNumber, invoiceUrl: booking.invoice.invoiceUrl, status: booking.invoice.status } : null,
+      createdAt: booking.createdAt,
+      updatedAt: booking.updatedAt,
+    };
   }
 
   async cancel(idOrBookingRef: string, userId: string, reason?: string) {
@@ -905,6 +1061,9 @@ export class BookingsService {
       },
     });
     if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.packageBookingId) {
+      throw new BadRequestException('Package inclusions must be cancelled together through the package booking.');
+    }
     if (booking.guestId !== userId && booking.hostId !== userId) {
       throw new ForbiddenException();
     }
@@ -956,6 +1115,20 @@ export class BookingsService {
 
       await this.restoreInventoryForBooking(tx, upd);
       await this.syncPropertyStatus(tx, booking.propertyId);
+      if (booking.packageBookingId) {
+        const unfinishedItems = await tx.booking.count({
+          where: {
+            packageBookingId: booking.packageBookingId,
+            status: { notIn: ['COMPLETED', 'CANCELLED'] },
+          },
+        });
+        if (unfinishedItems === 0) {
+          await tx.packageBooking.updateMany({
+            where: { id: booking.packageBookingId, status: 'CONFIRMED' },
+            data: { status: 'COMPLETED' },
+          });
+        }
+      }
       return upd;
     });
 
@@ -1019,6 +1192,9 @@ export class BookingsService {
       },
     });
     if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.packageBookingId) {
+      throw new BadRequestException('Package inclusions must be cancelled together through the package booking.');
+    }
 
     const user = await this.prisma.user.findUnique({ where: { id: hostId } });
     if (
@@ -1174,7 +1350,11 @@ export class BookingsService {
 
   // ─── Host Check-In & Funds Release ──────────────────────────────────────────
 
-  async checkIn(idOrBookingRef: string, userId: string) {
+  async checkIn(
+    idOrBookingRef: string,
+    userId: string,
+    dto: ConfirmCheckInDto,
+  ) {
     const booking = await this.prisma.booking.findFirst({
       where: {
         OR: [{ id: idOrBookingRef }, { bookingRef: idOrBookingRef }],
@@ -1184,7 +1364,8 @@ export class BookingsService {
         stayBooking: true,
         experienceBooking: true,
         transportBooking: true,
-        payout: true,
+        invoice: true,
+        packageBooking: { include: { invoice: true } },
       },
     });
     if (!booking) throw new NotFoundException('Booking not found');
@@ -1215,11 +1396,86 @@ export class BookingsService {
       throw new BadRequestException('This booking has already completed');
     }
 
-    if (booking.paymentStatus !== 'PAID' && booking.status !== 'CONFIRMED') {
+    if (booking.paymentStatus !== 'PAID' || booking.status !== 'CONFIRMED') {
       throw new BadRequestException(
         'Booking cannot be checked in until payment is confirmed',
       );
     }
+
+    const submittedInvoiceNumber = dto.invoiceNumber?.trim();
+    if (!submittedInvoiceNumber) {
+      throw new BadRequestException('Invoice number is required to check in.');
+    }
+    const invoice = booking.packageBooking?.invoice ?? booking.invoice;
+    if (
+      !invoice ||
+      invoice.status !== 'GENERATED' ||
+      (invoice.invoiceNumber !== submittedInvoiceNumber &&
+        invoice.providerId !== submittedInvoiceNumber)
+    ) {
+      throw new BadRequestException(
+        'Invoice number does not match the paid invoice for this booking.',
+      );
+    }
+
+    const commission = Math.round(booking.amount * 0.15);
+    const netAmount = booking.amount - commission;
+    await this.prisma.$transaction(async (tx) => {
+      const verification = booking.packageBookingId
+        ? await tx.booking.updateMany({
+            where: {
+              id: booking.id,
+              packageBookingId: booking.packageBookingId,
+              OR: [
+                { packageInvoiceVerifiedByHostId: null },
+                { packageInvoiceVerifiedByHostId: userId },
+              ],
+            },
+            data: {
+              packageInvoiceVerifiedAt: booking.packageInvoiceVerifiedAt || new Date(),
+              packageInvoiceVerifiedByHostId: userId,
+            },
+          })
+        : await tx.invoice.updateMany({
+            where: {
+              id: booking.invoice!.id,
+              bookingId: booking.id,
+              status: 'GENERATED',
+              OR: [{ verifiedByHostId: null }, { verifiedByHostId: userId }],
+            },
+            data: {
+              verifiedAt: booking.invoice!.verifiedAt || new Date(),
+              verifiedByHostId: userId,
+            },
+          });
+      if (verification.count !== 1) {
+        throw new ConflictException(
+          'This invoice was already verified by another host account.',
+        );
+      }
+
+      await tx.payout.upsert({
+        where: { bookingId: booking.id },
+        create: {
+          hostId: booking.hostId,
+          bookingId: booking.id,
+          amount: booking.amount,
+          commission,
+          netAmount,
+          status: 'PENDING',
+          method: dto.payoutMethod.trim(),
+          destinationDetails:
+            dto.payoutDestination as Prisma.InputJsonValue,
+          requestedAt: null,
+          bookingRefs: [booking.bookingRef],
+        },
+        update: {
+          method: dto.payoutMethod.trim(),
+          destinationDetails:
+            dto.payoutDestination as Prisma.InputJsonValue,
+        },
+      });
+    });
 
     // Step 1: Notify Guest to confirm check-in
     await this.prisma.notification
@@ -1228,7 +1484,7 @@ export class BookingsService {
           userId: booking.guestId,
           type: 'CHECKED_IN',
           title: 'Check-in Confirmation Requested',
-          description: `Host for ${booking.property.name} requested check-in for booking ${booking.bookingRef}. Please confirm your check-in. If not confirmed, it will auto-confirm in 24 hours.`,
+          description: `Host for ${booking.property.name} requested check-in confirmation for booking ${booking.bookingRef}. Please confirm your arrival.`,
           actionUrl: `/bookings/${booking.id}/confirm-check-in`,
           actionLabel: 'Confirm Check-In',
         },
@@ -1236,19 +1492,17 @@ export class BookingsService {
       .catch(() => null);
 
     return {
-      message:
-        'Check-in initiated. Waiting for guest confirmation. Auto-confirm scheduled in 24 hours.',
+      message: 'Check-in initiated. Waiting for guest confirmation.',
       bookingId: booking.id,
       bookingRef: booking.bookingRef,
       checkInPending: true,
-      autoConfirmHours: 24,
+      invoiceVerified: true,
     };
   }
 
   async confirmCheckIn(
     idOrBookingRef: string,
-    userId?: string,
-    isAutoConfirm: boolean = false,
+    userId: string,
   ) {
     const booking = await this.prisma.booking.findFirst({
       where: {
@@ -1259,22 +1513,22 @@ export class BookingsService {
         stayBooking: true,
         experienceBooking: true,
         transportBooking: true,
+        invoice: true,
+        packageBooking: { include: { invoice: true } },
         payout: true,
       },
     });
     if (!booking) throw new NotFoundException('Booking not found');
 
-    if (userId) {
-      const user = await this.prisma.user.findUnique({ where: { id: userId } });
-      if (
-        booking.guestId !== userId &&
-        user?.role !== 'ADMIN' &&
-        user?.role !== 'SUPER_ADMIN'
-      ) {
-        throw new ForbiddenException(
-          'Only the guest of this booking can confirm check-in',
-        );
-      }
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (
+      booking.guestId !== userId &&
+      user?.role !== 'ADMIN' &&
+      user?.role !== 'SUPER_ADMIN'
+    ) {
+      throw new ForbiddenException(
+        'Only the guest of this booking can confirm check-in',
+      );
     }
 
     if (booking.stayBooking?.checkedInAt || booking.status === 'CHECKED_IN') {
@@ -1284,10 +1538,25 @@ export class BookingsService {
       };
     }
 
-    // Step 2: Trigger release of funds to host:
-    // 15% platform commission, 85% host net payout
-    const commission = Math.round(booking.amount * 0.15);
-    const netAmount = booking.amount - commission;
+    if (booking.status !== 'CONFIRMED' || booking.paymentStatus !== 'PAID') {
+      throw new BadRequestException(
+        'Only a paid, confirmed booking can be checked in',
+      );
+    }
+    if (
+      booking.packageBookingId
+        ? !booking.packageInvoiceVerifiedAt
+        : !booking.invoice?.verifiedAt
+    ) {
+      throw new BadRequestException(
+        'The host must verify the paid invoice before check-in can be confirmed.',
+      );
+    }
+    if (!booking.payout?.method || !booking.payout.destinationDetails) {
+      throw new BadRequestException(
+        'The host must provide payout method and destination details before check-in.',
+      );
+    }
 
     const checkedInBooking = await this.prisma.$transaction(async (tx) => {
       if (booking.stayBooking) {
@@ -1302,18 +1571,42 @@ export class BookingsService {
         const inventory = await tx.stayInventory.updateMany({
           where: {
             id: booking.stayBooking.stayInventoryId,
-            available: { gt: 0 },
+            available: { gte: booking.stayBooking.units },
           },
-          data: { booked: { increment: 1 }, available: { decrement: 1 } },
+          data: {
+            booked: { increment: booking.stayBooking.units },
+            available: { decrement: booking.stayBooking.units },
+          },
         });
         if (inventory.count !== 1) {
           throw new ConflictException('No physical stay inventory is available.');
         }
       }
 
-      return tx.booking.update({
+      await tx.booking.update({
         where: { id: booking.id },
         data: { status: 'CHECKED_IN' },
+        include: {
+          property: true,
+          stayBooking: true,
+          experienceBooking: true,
+          transportBooking: true,
+        },
+      });
+      const payoutRequest = await tx.payout.updateMany({
+        where: {
+          bookingId: booking.id,
+          status: 'PENDING',
+        },
+        data: { requestedAt: new Date() },
+      });
+      if (payoutRequest.count !== 1) {
+        throw new ConflictException(
+          'A pending payout request for this booking could not be found.',
+        );
+      }
+      return tx.booking.findUniqueOrThrow({
+        where: { id: booking.id },
         include: {
           property: true,
           stayBooking: true,
@@ -1325,44 +1618,14 @@ export class BookingsService {
       });
     });
 
-    let payout = booking.payout;
-    if (!payout) {
-      payout = await this.prisma.payout.create({
-        data: {
-          hostId: booking.hostId,
-          bookingId: booking.id,
-          amount: booking.amount,
-          commission,
-          netAmount,
-          status: 'PROCESSING',
-          method: 'BANK_TRANSFER',
-          bookingRefs: [booking.bookingRef],
-          processedAt: new Date(),
-        },
-      });
-    }
-
-    const updated =
-      (await this.prisma.booking.findUnique({
-        where: { id: booking.id },
-        include: {
-          property: true,
-          stayBooking: true,
-          experienceBooking: true,
-          transportBooking: true,
-          guest: true,
-          payout: true,
-        },
-      })) || checkedInBooking;
-
-    // Notify Host about payout release
+    // Notify Host that the guest confirmed physical arrival.
     await this.prisma.notification
       .create({
         data: {
           userId: booking.hostId,
-          type: 'PAYOUT',
-          title: 'Payout Released',
-          description: `Check-in confirmed for booking ${booking.bookingRef}${isAutoConfirm ? ' (24h auto-confirm)' : ''}. Funds of ZMW ${(netAmount / 100).toFixed(2)} have been released.`,
+          type: 'CHECKED_IN',
+          title: 'Guest Checked In',
+          description: `The guest confirmed arrival for booking ${booking.bookingRef}. Payout is pending processing.`,
         },
       })
       .catch(() => null);
@@ -1380,18 +1643,17 @@ export class BookingsService {
       .catch(() => null);
 
     return {
-      message: isAutoConfirm
-        ? 'Check-in auto-confirmed after 24 hours. Payout released to host.'
-        : 'Check-in confirmed successfully. Payout has been released to host.',
-      booking: formatBooking(updated),
-      payout: {
-        id: payout.id,
-        amount: payout.amount,
-        commission: payout.commission,
-        netAmount: payout.netAmount,
-        status: payout.status.toLowerCase(),
-        method: payout.method,
-      },
+      message: 'Check-in confirmed successfully.',
+      booking: formatBooking(checkedInBooking),
+      payout: checkedInBooking.payout
+        ? {
+            id: checkedInBooking.payout.id,
+            amount: checkedInBooking.payout.amount,
+            commission: checkedInBooking.payout.commission,
+            netAmount: checkedInBooking.payout.netAmount,
+            status: checkedInBooking.payout.status.toLowerCase(),
+          }
+        : null,
     };
   }
 
@@ -1476,16 +1738,6 @@ export class BookingsService {
       })
       .catch(() => null);
 
-    // Create Zoho invoice and email it to the guest
-    await this.notifications
-      .sendInvoiceAfterCheckout(updated)
-      .catch((err: Error) =>
-        this.logger.error(
-          `Zoho invoice dispatch failed after checkout: ${err.message}`,
-        ),
-      );
-
-
     return {
       message:
         'Check-out completed successfully. Inventory has been reopened and is immediately available.',
@@ -1510,8 +1762,8 @@ export class BookingsService {
       });
       if (sb?.checkedInAt && sb.stayInventory) {
         await tx.stayInventory.updateMany({
-          where: { id: sb.stayInventory.id, booked: { gt: 0 } },
-          data: { booked: { decrement: 1 }, available: { increment: 1 } },
+          where: { id: sb.stayInventory.id, booked: { gte: sb.units } },
+          data: { booked: { decrement: sb.units }, available: { increment: sb.units } },
         });
       }
     } else if (booking.transportBooking) {
@@ -1640,27 +1892,7 @@ export class BookingsService {
 
     for (const booking of expiredBookings) {
       try {
-        const claimed = await this.prisma.$transaction(async (tx) => {
-          const transition = await tx.booking.updateMany({
-            where: {
-              id: booking.id,
-              status: 'PENDING',
-              expiresAt: { lt: now },
-            },
-            // The conditional transition claims this hold for one scheduler
-            // instance. Concurrent instances get count 0 and must not release
-            // the same inventory a second time.
-            data: { status: 'EXPIRED', expiresAt: null },
-          });
-
-          if (transition.count !== 1) {
-            return false;
-          }
-
-          await this.restoreInventoryForBooking(tx, booking);
-          await this.syncPropertyStatus(tx, booking.propertyId);
-          return true;
-        });
+        const claimed = await this.expireHold(booking.id);
 
         if (claimed) {
           processed.push(booking.bookingRef);
@@ -1677,5 +1909,35 @@ export class BookingsService {
     this.logger.log(
       `Expired ${processed.length} hold(s). Failures: ${errored.length}.`,
     );
+  }
+
+  async expireHold(bookingId: string): Promise<boolean> {
+    const now = new Date();
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        stayBooking: true,
+        experienceBooking: true,
+        transportBooking: true,
+      },
+    });
+    if (!booking) return false;
+
+    const expired = await this.prisma.$transaction(async (tx) => {
+      const transition = await tx.booking.updateMany({
+        where: {
+          id: bookingId,
+          status: 'PENDING',
+          expiresAt: { lte: now },
+        },
+        data: { status: 'CANCELLED', expiresAt: null },
+      });
+      if (transition.count !== 1) return false;
+      await this.restoreInventoryForBooking(tx, booking);
+      await this.syncPropertyStatus(tx, booking.propertyId);
+      return true;
+    });
+    if (expired) await this.notifications.enqueueHoldExpired(bookingId);
+    return expired;
   }
 }

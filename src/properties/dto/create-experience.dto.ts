@@ -36,6 +36,18 @@ export class ExperienceSlotInputDto {
   maxCapacity: number;
 }
 
+export class ExperienceGuestPriceTierDto {
+  @ApiProperty({ example: 10, minimum: 2, description: 'Guest count from which this rate applies to the entire party' })
+  @IsInt()
+  @Min(2)
+  minGuests: number;
+
+  @ApiProperty({ example: 25000, minimum: 0, description: 'Price per guest in Ngwee' })
+  @IsInt()
+  @Min(0)
+  rate: number;
+}
+
 export class CreateExperienceDto {
   @ApiProperty({ example: 'Sunrise Wildlife Safari' })
   @IsString()
@@ -51,6 +63,13 @@ export class CreateExperienceDto {
   @IsInt()
   @Min(0)
   rate?: number;
+
+  @ApiPropertyOptional({ type: [ExperienceGuestPriceTierDto], example: [{ minGuests: 10, rate: 25000 }] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ExperienceGuestPriceTierDto)
+  guestPriceTiers?: ExperienceGuestPriceTierDto[];
 
   @ApiPropertyOptional({ enum: ExperienceType })
   @IsOptional()
@@ -129,6 +148,13 @@ export class UpdateExperienceDto {
   @IsInt()
   @Min(0)
   rate?: number;
+
+  @ApiPropertyOptional({ type: [ExperienceGuestPriceTierDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ExperienceGuestPriceTierDto)
+  guestPriceTiers?: ExperienceGuestPriceTierDto[];
 
   @IsOptional()
   @IsEnum(ExperienceType)

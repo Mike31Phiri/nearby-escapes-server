@@ -348,6 +348,10 @@ export class PropertiesService {
     const exclusions = dto.exclusions || [];
     const additionalInfo = dto.additionalInfo || [];
     this.assertValidExperienceSlots(dto.slots);
+    this.assertValidExperienceGuestPriceTiers(
+      dto.guestPriceTiers,
+      dto.rate ?? 0,
+    );
 
     const exp = await this.prisma.$transaction(async (tx) => {
       const e = await tx.experience.create({
@@ -379,6 +383,15 @@ export class PropertiesService {
             booked: 0,
           })),
       });
+      if (dto.guestPriceTiers?.length) {
+        await tx.experiencePriceTier.createMany({
+          data: dto.guestPriceTiers.map((tier) => ({
+            experienceId: e.id,
+            minGuests: tier.minGuests,
+            rate: tier.rate,
+          })),
+        });
+      }
       const cancellationPolicy = dto.cancellationPolicy || 'MODERATE';
       await tx.propertyPolicy.create({
         data: {
@@ -412,6 +425,7 @@ export class PropertiesService {
               maxCapacity: true,
             },
           },
+          priceTiers: { orderBy: { minGuests: 'asc' } },
           policies: { orderBy: { sortOrder: 'asc' } },
           tags: { orderBy: { createdAt: 'asc' } },
           recommendations: { orderBy: { sortOrder: 'asc' } },
@@ -437,6 +451,7 @@ export class PropertiesService {
             maxCapacity: true,
           },
         },
+        priceTiers: { orderBy: { minGuests: 'asc' } },
       },
       orderBy: { rate: 'asc' },
     });
@@ -451,10 +466,16 @@ export class PropertiesService {
     await this.assertOwnership(propertyId, hostId);
     const exp = await this.prisma.experience.findFirst({
       where: { id: experienceId, propertyId },
+      include: { priceTiers: { orderBy: { minGuests: 'asc' } } },
     });
     if (!exp) throw new NotFoundException('Experience unit not found');
 
     const { slots, ...data } = dto;
+
+    this.assertValidExperienceGuestPriceTiers(
+      data.guestPriceTiers ?? exp.priceTiers,
+      data.rate ?? exp.rate,
+    );
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (slots) {
@@ -520,6 +541,20 @@ export class PropertiesService {
           },
         });
       }
+      if (data.guestPriceTiers !== undefined) {
+        await tx.experiencePriceTier.deleteMany({
+          where: { experienceId },
+        });
+        if (data.guestPriceTiers.length) {
+          await tx.experiencePriceTier.createMany({
+            data: data.guestPriceTiers.map((tier) => ({
+              experienceId,
+              minGuests: tier.minGuests,
+              rate: tier.rate,
+            })),
+          });
+        }
+      }
       return tx.experience.update({
         where: { id: experienceId },
         data: {
@@ -547,6 +582,7 @@ export class PropertiesService {
               maxCapacity: true,
             },
           },
+          priceTiers: { orderBy: { minGuests: 'asc' } },
         },
       });
     });
@@ -573,6 +609,32 @@ export class PropertiesService {
           'Each experience slot needs a valid start and end time and a positive whole-number capacity.',
         );
       }
+    }
+  }
+
+  private assertValidExperienceGuestPriceTiers(
+    tiers: Array<{ minGuests: number; rate: number }> | undefined,
+    baseRate: number,
+  ) {
+    if (tiers === undefined) return;
+    const thresholds = new Set<number>();
+    const sortedTiers = [...tiers].sort((a, b) => a.minGuests - b.minGuests);
+    let previousRate = baseRate;
+    for (const tier of sortedTiers) {
+      if (
+        !Number.isInteger(tier.minGuests) ||
+        tier.minGuests < 2 ||
+        !Number.isInteger(tier.rate) ||
+        tier.rate < 0 ||
+        tier.rate >= previousRate ||
+        thresholds.has(tier.minGuests)
+      ) {
+        throw new BadRequestException(
+          'Experience guest price tiers need unique thresholds of at least 2 and must reduce the per-guest rate at every tier.',
+        );
+      }
+      thresholds.add(tier.minGuests);
+      previousRate = tier.rate;
     }
   }
 
@@ -1016,7 +1078,10 @@ export class PropertiesService {
       include: {
         images: true,
         stays: { where: { deletedAt: null } },
-        experiences: { where: { deletedAt: null } },
+        experiences: {
+          where: { deletedAt: null },
+          include: { priceTiers: true },
+        },
         transports: { where: { deletedAt: null } },
       },
     });
@@ -1209,6 +1274,27 @@ export class PropertiesService {
         for (const e of expList) {
           if (!e) continue;
           if (primaryExpId) {
+            const currentExperience = await tx.experience.findUnique({
+              where: { id: primaryExpId },
+              include: { priceTiers: true },
+            });
+            if (!currentExperience) throw new NotFoundException('Experience unit not found');
+            this.assertValidExperienceGuestPriceTiers(
+              e.guestPriceTiers ?? currentExperience.priceTiers,
+              e.rate ?? currentExperience.rate,
+            );
+            if (e.guestPriceTiers !== undefined) {
+              await tx.experiencePriceTier.deleteMany({ where: { experienceId: primaryExpId } });
+              if (e.guestPriceTiers.length) {
+                await tx.experiencePriceTier.createMany({
+                  data: e.guestPriceTiers.map((tier: any) => ({
+                    experienceId: primaryExpId!,
+                    minGuests: tier.minGuests,
+                    rate: tier.rate,
+                  })),
+                });
+              }
+            }
             await tx.experience.update({
               where: { id: primaryExpId },
               data: {
@@ -1231,6 +1317,10 @@ export class PropertiesService {
               );
             }
             this.assertValidExperienceSlots(e.slots);
+            this.assertValidExperienceGuestPriceTiers(
+              e.guestPriceTiers,
+              e.rate || 0,
+            );
             const createdExp = await tx.experience.create({
               data: {
                 propertyId,
@@ -1257,6 +1347,15 @@ export class PropertiesService {
                 booked: 0,
               })),
             });
+            if (e.guestPriceTiers?.length) {
+              await tx.experiencePriceTier.createMany({
+                data: e.guestPriceTiers.map((tier: any) => ({
+                  experienceId: createdExp.id,
+                  minGuests: tier.minGuests,
+                  rate: tier.rate,
+                })),
+              });
+            }
             primaryExpId = createdExp.id;
           }
         }
@@ -2260,6 +2359,10 @@ export class PropertiesService {
           );
         }
         this.assertValidExperienceSlots(rawSlots);
+        this.assertValidExperienceGuestPriceTiers(
+          expDetails?.guestPriceTiers,
+          dto.pricePerUnitNgwee,
+        );
 
         const exp = await tx.experience.create({
           data: {
@@ -2294,6 +2397,15 @@ export class PropertiesService {
             booked: 0,
           })),
         });
+        if (expDetails?.guestPriceTiers?.length) {
+          await tx.experiencePriceTier.createMany({
+            data: expDetails.guestPriceTiers.map((tier) => ({
+              experienceId: exp.id,
+              minGuests: tier.minGuests,
+              rate: tier.rate,
+            })),
+          });
+        }
 
         await tx.propertyPolicy.create({
           data: {
@@ -2731,7 +2843,10 @@ export class PropertiesService {
       where: { id },
       include: {
         stays: { where: { deletedAt: null } },
-        experiences: { where: { deletedAt: null } },
+        experiences: {
+          where: { deletedAt: null },
+          include: { priceTiers: true },
+        },
         transports: { where: { deletedAt: null } },
       },
     });
@@ -2747,6 +2862,17 @@ export class PropertiesService {
 
     const newPriceNgwee = dto.pricePerUnitNgwee;
     const currency = dto.currency || property.currency || 'ZMW';
+
+    if (
+      property.type === 'EXPERIENCE' &&
+      property.experiences.some((experience) =>
+        experience.priceTiers.some((tier) => tier.rate >= newPriceNgwee),
+      )
+    ) {
+      throw new BadRequestException(
+        'The base experience rate must remain higher than every guest price tier.',
+      );
+    }
 
     await this.prisma.$transaction(async (tx) => {
       // 1. Update Property-level draftData and currency

@@ -1,6 +1,22 @@
-import { Body, Controller, Get, Post, Res, UseGuards, HttpCode, HttpStatus, Header } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Res,
+  UseGuards,
+  HttpCode,
+  HttpStatus,
+  Header,
+} from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiBody,
+  ApiResponse,
+} from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
@@ -27,8 +43,43 @@ export class AuthController {
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Register a new user' })
-  @ApiResponse({ status: 201, description: 'Creates an account and starts an authenticated session' })
+  @ApiOperation({
+    summary: 'Register a guest account',
+    description:
+      'Creates a guest account without email verification. Returns a JWT and sets the access_token cookie.',
+  })
+  @ApiBody({ type: RegisterDto })
+  @ApiResponse({
+    status: 201,
+    description: 'Account created and authenticated session started.',
+    headers: {
+      'Set-Cookie': {
+        description: 'HttpOnly access_token session cookie.',
+        schema: { type: 'string' },
+      },
+    },
+    schema: {
+      example: {
+        accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9…',
+        user: {
+          id: 'user-id',
+          email: 'john@example.com',
+          name: 'John Banda',
+          role: 'guest',
+        },
+        message: 'Registration successful. Your account is ready to use.',
+      },
+    },
+  })
+  @ApiResponse({ status: 400, description: 'Request validation failed.' })
+  @ApiResponse({
+    status: 409,
+    description: 'An account with this email already exists.',
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Registration rate limit exceeded.',
+  })
   async register(
     @Body() dto: RegisterDto,
     @Res({ passthrough: true }) res: any,
@@ -45,8 +96,24 @@ export class AuthController {
   @Post('verify-email')
   @Throttle({ default: { limit: 5, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Legacy verification endpoint; verification is disabled' })
-  @ApiResponse({ status: 200, description: 'Verification is disabled; account use is unrestricted' })
+  @ApiOperation({
+    summary: 'Email verification (disabled)',
+    description:
+      'Compatibility endpoint. Email verification is disabled, so accounts do not need this step.',
+  })
+  @ApiBody({ type: VerifyEmailDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Verification remains disabled.',
+    schema: {
+      example: {
+        success: true,
+        message:
+          'Email verification is disabled. Your account is ready to use.',
+      },
+    },
+  })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded.' })
   async verifyEmail(@Body() dto: VerifyEmailDto) {
     return this.authService.verifyEmail(dto);
   }
@@ -54,8 +121,18 @@ export class AuthController {
   @Post('resend-verification')
   @Throttle({ default: { limit: 3, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Legacy resend endpoint; verification is disabled' })
-  @ApiResponse({ status: 200, description: 'Email verification is disabled' })
+  @ApiOperation({
+    summary: 'Resend verification email (disabled)',
+    description:
+      'Compatibility endpoint. It does not send an email because verification is disabled.',
+  })
+  @ApiBody({ type: ResendVerificationDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Verification remains disabled.',
+    schema: { example: { message: 'Email verification is disabled.' } },
+  })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded.' })
   async resendVerification(@Body() dto: ResendVerificationDto) {
     return this.authService.resendVerificationCode(dto);
   }
@@ -63,7 +140,39 @@ export class AuthController {
   @Post('login')
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Login with email and password' })
+  @ApiOperation({
+    summary: 'Login with email and password',
+    description:
+      'Returns a JWT as accessToken and sets the HttpOnly access_token cookie. Use the returned token with Swagger Authorize for bearer-authenticated endpoints.',
+  })
+  @ApiBody({ type: LoginDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Authenticated successfully.',
+    headers: {
+      'Set-Cookie': {
+        description: 'HttpOnly access_token session cookie.',
+        schema: { type: 'string' },
+      },
+    },
+    schema: {
+      example: {
+        accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9…',
+        user: {
+          id: 'user-id',
+          email: 'john@example.com',
+          name: 'John Banda',
+          role: 'guest',
+        },
+      },
+    },
+  })
+  @ApiResponse({ status: 400, description: 'Request validation failed.' })
+  @ApiResponse({
+    status: 401,
+    description: 'Invalid credentials or suspended account.',
+  })
+  @ApiResponse({ status: 429, description: 'Login rate limit exceeded.' })
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
     const { token, user } = await this.authService.login(dto);
     this.setCookie(res, token);
@@ -73,7 +182,16 @@ export class AuthController {
   @Post('logout')
   @UseGuards(OptionalJwtAuthGuard)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Clear session cookie' })
+  @ApiOperation({
+    summary: 'Logout',
+    description:
+      'Clears the access_token cookie. If an authenticated user is supplied, their current JWT is invalidated.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Session cleared.',
+    schema: { example: { message: 'Logged out successfully' } },
+  })
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   logout(
     @CurrentUser() user: User | null,
@@ -83,12 +201,39 @@ export class AuthController {
     return this.authService.logout(user?.id);
   }
 
-  @Header('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+  @Header(
+    'Cache-Control',
+    'no-store, no-cache, must-revalidate, proxy-revalidate',
+  )
   @Header('Pragma', 'no-cache')
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Get current user from JWT' })
+  @ApiOperation({
+    summary: 'Get the authenticated user',
+    description:
+      'Requires the access_token cookie or an Authorization: Bearer token. Login returns accessToken for Swagger Authorize.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Current authenticated user.',
+    schema: {
+      example: {
+        user: {
+          id: 'user-id',
+          email: 'john@example.com',
+          name: 'John Banda',
+          role: 'guest',
+          roles: ['guest'],
+          isVerified: true,
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Authentication is required or the token is invalid.',
+  })
   me(@CurrentUser() user: User) {
     return { user: this.authService.sanitize(user) };
   }
@@ -96,7 +241,21 @@ export class AuthController {
   @Post('forgot-password')
   @Throttle({ default: { limit: 5, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Request a password reset email' })
+  @ApiOperation({
+    summary: 'Request a password reset',
+    description:
+      'Requests a reset email. The response is the same whether or not the email belongs to an account.',
+  })
+  @ApiBody({ type: ForgotPasswordDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Reset request accepted.',
+    schema: {
+      example: { message: 'If this email exists, a reset link has been sent' },
+    },
+  })
+  @ApiResponse({ status: 400, description: 'Request validation failed.' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded.' })
   forgotPassword(@Body() dto: ForgotPasswordDto) {
     return this.authService.forgotPassword(dto);
   }
@@ -104,7 +263,22 @@ export class AuthController {
   @Post('reset-password')
   @Throttle({ default: { limit: 5, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Reset password using token from email' })
+  @ApiOperation({
+    summary: 'Reset password using the emailed token',
+    description:
+      'The reset token expires after one hour and is invalidated after use.',
+  })
+  @ApiBody({ type: ResetPasswordDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Password reset successfully.',
+    schema: { example: { message: 'Password reset successfully.' } },
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Token is invalid or expired, or request validation failed.',
+  })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded.' })
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto);
   }

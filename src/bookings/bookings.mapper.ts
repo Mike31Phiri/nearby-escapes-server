@@ -165,6 +165,62 @@ export function toGuestBookingItem(
   };
 }
 
+export function toGuestPackageBookingItem(
+  booking: any,
+  todayStr: string,
+): GuestBookingItemDto {
+  const startDate = formatDateOnly(booking.startDate) || null;
+  const lastOffset = (booking.package?.inclusions || []).reduce(
+    (max: number, item: any) =>
+      Math.max(max, item.dayOffset + (item.type === 'STAY' ? item.nights || 1 : 0)),
+    0,
+  );
+  let checkOutDate: string | null = null;
+  if (startDate) {
+    const lastDate = new Date(`${startDate}T00:00:00.000Z`);
+    lastDate.setUTCDate(lastDate.getUTCDate() + lastOffset);
+    checkOutDate = lastDate.toISOString().slice(0, 10);
+  }
+
+  let category: 'upcoming' | 'active' | 'recent' | 'cancelled' = 'upcoming';
+  if (booking.status === 'CANCELLED' || booking.status === 'EXPIRED') {
+    category = 'cancelled';
+  } else if (booking.status === 'COMPLETED') {
+    category = 'recent';
+  } else if (startDate && checkOutDate && startDate <= todayStr && checkOutDate >= todayStr) {
+    category = 'active';
+  } else if (checkOutDate && checkOutDate < todayStr) {
+    category = 'recent';
+  }
+
+  const mappedStatus = booking.status.toLowerCase() as GuestBookingItemDto['status'];
+  return {
+    id: booking.id,
+    bookingRef: booking.bookingRef,
+    listingId: booking.packageId,
+    listingTitle: booking.package?.title || 'Package',
+    listingImage: booking.package?.imageUrl || '',
+    location: (booking.package?.inclusions || [])
+      .map((item: any) => item.property?.location)
+      .filter(Boolean)
+      .join(' · '),
+    vertical: 'package',
+    status: mappedStatus,
+    category,
+    checkInDate: startDate,
+    checkOutDate,
+    date: startDate,
+    timeSlot: null,
+    guestsCount: booking.guests,
+    totalNgwee: booking.amount,
+    totalFormatted: `K${(booking.amount / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+    currency: booking.currency === 'USD' ? 'USD' : 'ZMW',
+    paymentStatus: booking.paymentStatus?.toLowerCase() || 'unpaid',
+    hostName: 'Nearby Escapes package',
+    createdAt: booking.createdAt.toISOString(),
+  };
+}
+
 export function formatBooking(booking: any): any {
   const property = booking.property;
   const guest = booking.guest;

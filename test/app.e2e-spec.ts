@@ -1,8 +1,45 @@
+jest.mock('@nestjs/bullmq', () => {
+  const { Inject } = jest.requireActual('@nestjs/common');
+  class BullModuleStub {}
+  const queueProvider = (name: string) => ({
+    provide: `BullQueue_${name}`,
+    useValue: { add: jest.fn().mockResolvedValue({ id: 'e2e-job' }) },
+  });
+
+  Object.assign(BullModuleStub, {
+    forRootAsync: () => ({ module: BullModuleStub, global: true }),
+    registerQueue: (...queues: Array<{ name: string }>) => ({
+      module: BullModuleStub,
+      providers: queues.map(({ name }) => queueProvider(name)),
+      exports: queues.map(({ name }) => `BullQueue_${name}`),
+    }),
+  });
+
+  return {
+    BullModule: BullModuleStub,
+    InjectQueue: (name: string) => Inject(`BullQueue_${name}`),
+    Processor: () => () => undefined,
+    WorkerHost: class WorkerHost {},
+  };
+});
+
+jest.mock('@nestjs/schedule', () => {
+  class ScheduleModuleStub {}
+  Object.assign(ScheduleModuleStub, {
+    forRoot: () => ({ module: ScheduleModuleStub }),
+  });
+  return {
+    ScheduleModule: ScheduleModuleStub,
+    Cron: () => () => undefined,
+  };
+});
+
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, VersioningType } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
+import { PropertiesService } from './../src/properties/properties.service';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
@@ -10,16 +47,60 @@ describe('AppController (e2e)', () => {
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(PropertiesService)
+      .useValue({ searchProperties: jest.fn().mockResolvedValue([]) })
+      .compile();
 
     app = moduleFixture.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.enableVersioning({ type: VersioningType.URI });
     await app.init();
   });
 
-  it('/ (GET)', () => {
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it('GET /api/properties serves the public property search endpoint', () => {
     return request(app.getHttpServer())
-      .get('/')
+      .get('/api/properties')
       .expect(200)
-      .expect('Hello World!');
+      .expect([]);
+  });
+
+  it('GET /api/bookings/grouped rejects unauthenticated requests', () => {
+    return request(app.getHttpServer())
+      .get('/api/bookings/grouped')
+      .expect(401);
+  });
+
+  it('POST /api/v1/bookings/:id/check-in rejects unauthenticated requests', () => {
+    return request(app.getHttpServer())
+      .post('/api/v1/bookings/test-booking/check-in')
+      .send({
+        invoiceNumber: 'INV-TEST',
+        payoutMethod: 'MOBILE_MONEY',
+        payoutDestination: { phoneNumber: '+260971234567' },
+      })
+      .expect(401);
+  });
+
+  it('POST /api/v1/payments/dpo/webhook rejects malformed gateway callbacks', () => {
+    return request(app.getHttpServer())
+      .post('/api/v1/payments/dpo/webhook')
+      .send({})
+      .expect(400);
+  });
+
+  it('GET /api/packages serves the published package catalog', () => {
+    return request(app.getHttpServer()).get('/api/packages').expect(200);
+  });
+
+  it('POST /api/packages is restricted to authenticated administrators', () => {
+    return request(app.getHttpServer())
+      .post('/api/packages')
+      .send({})
+      .expect(401);
   });
 });

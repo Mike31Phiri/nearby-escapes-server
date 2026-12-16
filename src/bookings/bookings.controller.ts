@@ -29,6 +29,7 @@ import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { ConfirmCheckInDto } from './dto/confirm-check-in.dto';
 import type { User } from '@prisma/client';
 
 @ApiTags('Bookings')
@@ -125,15 +126,19 @@ export class BookingsController {
   @Version(['1', VERSION_NEUTRAL])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Host initiates guest check-in (triggers guest confirmation request)' })
-  checkIn(@CurrentUser() user: User, @Param('id') id: string) {
-    return this.bookingsService.checkIn(id, user.id);
+  checkIn(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() dto: ConfirmCheckInDto,
+  ) {
+    return this.bookingsService.checkIn(id, user.id, dto);
   }
 
   @UseGuards(JwtAuthGuard)
   @Post(':id/confirm-check-in')
   @Version(['1', VERSION_NEUTRAL])
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Guest confirms check-in (triggers release of funds to host)' })
+  @ApiOperation({ summary: 'Guest confirms physical arrival and completes check-in' })
   confirmCheckIn(@CurrentUser() user: User, @Param('id') id: string) {
     return this.bookingsService.confirmCheckIn(id, user.id);
   }

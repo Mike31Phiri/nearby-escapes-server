@@ -41,14 +41,34 @@ export class S3Service {
   private readonly cdnUrl?: string;
 
   constructor(private config: ConfigService) {
-    this.bucket = config.get<string>('S3_BUCKET') || '';
-    this.region = config.get<string>('S3_REGION') || 'us-east-1';
-    this.endpoint = config.get<string>('S3_ENDPOINT') || undefined;
-    this.forcePathStyle = config.get<string>('S3_FORCE_PATH_STYLE') === 'true';
-    this.cdnUrl = config.get<string>('S3_CDN_URL') || '';
+    this.bucket =
+      config.get<string>('S3_BUCKET') ||
+      config.get<string>('AWS_S3_BUCKET') ||
+      '';
+    this.region =
+      config.get<string>('S3_REGION') ||
+      config.get<string>('AWS_REGION') ||
+      'us-east-1';
+    this.endpoint =
+      config.get<string>('S3_ENDPOINT') ||
+      config.get<string>('AWS_S3_ENDPOINT') ||
+      undefined;
+    this.forcePathStyle =
+      config.get<string>('S3_FORCE_PATH_STYLE') === 'true' ||
+      config.get<string>('AWS_S3_FORCE_PATH_STYLE') === 'true';
+    this.cdnUrl =
+      config.get<string>('S3_CDN_URL') ||
+      config.get<string>('AWS_S3_CDN_URL') ||
+      '';
 
-    const accessKeyId = config.get<string>('S3_ACCESS_KEY_ID') || '';
-    const secretAccessKey = config.get<string>('S3_SECRET_ACCESS_KEY') || '';
+    const accessKeyId =
+      config.get<string>('S3_ACCESS_KEY_ID') ||
+      config.get<string>('AWS_ACCESS_KEY_ID') ||
+      '';
+    const secretAccessKey =
+      config.get<string>('S3_SECRET_ACCESS_KEY') ||
+      config.get<string>('AWS_SECRET_ACCESS_KEY') ||
+      '';
 
     this.s3 = new S3Client({
       region: this.region,
@@ -64,8 +84,14 @@ export class S3Service {
   isEnabled(): boolean {
     return (
       !!this.bucket &&
-      !!this.config.get<string>('S3_ACCESS_KEY_ID') &&
-      !!this.config.get<string>('S3_SECRET_ACCESS_KEY')
+      !!(
+        this.config.get<string>('S3_ACCESS_KEY_ID') ||
+        this.config.get<string>('AWS_ACCESS_KEY_ID')
+      ) &&
+      !!(
+        this.config.get<string>('S3_SECRET_ACCESS_KEY') ||
+        this.config.get<string>('AWS_SECRET_ACCESS_KEY')
+      )
     );
   }
 

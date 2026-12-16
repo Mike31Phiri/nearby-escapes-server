@@ -21,8 +21,8 @@ export class GuestBookingItemDto {
   @ApiProperty({ example: 'Livingstone, Zambia' })
   location: string;
 
-  @ApiProperty({ enum: ['stay', 'experience', 'transport'], example: 'stay' })
-  vertical: 'stay' | 'experience' | 'transport';
+  @ApiProperty({ enum: ['stay', 'experience', 'transport', 'package'], example: 'stay' })
+  vertical: 'stay' | 'experience' | 'transport' | 'package';
 
   @ApiProperty({
     enum: ['confirmed', 'checked_in', 'completed', 'cancelled', 'pending'],
