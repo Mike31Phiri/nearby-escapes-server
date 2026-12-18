@@ -7,12 +7,14 @@ import { BOOKING_EVENTS_QUEUE } from '../queues/queues.constants';
 import { PackagesController } from './packages.controller';
 import { PackageHoldProcessor } from './package-hold.processor';
 import { PackagesService } from './packages.service';
+import { BookingAvailabilityModule } from '../bookings/booking-availability.module';
 
 @Module({
   imports: [
     PrismaModule,
     QueuesModule,
     NotificationsModule,
+    BookingAvailabilityModule,
     BullModule.registerQueue({ name: BOOKING_EVENTS_QUEUE }),
   ],
   controllers: [PackagesController],

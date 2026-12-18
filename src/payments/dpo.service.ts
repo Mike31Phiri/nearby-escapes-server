@@ -52,7 +52,7 @@ export class DpoService {
     const ownerGuestId = booking?.guestId ?? packageBooking!.guestId;
     const paymentStatus = booking?.paymentStatus ?? packageBooking!.paymentStatus;
     const bookingStatus = booking?.status ?? packageBooking!.status;
-    const expiresAt = booking?.expiresAt ?? packageBooking!.expiresAt;
+    const expiresAt = booking ? booking.expiresAt : packageBooking!.expiresAt;
     const amount = booking?.amount ?? packageBooking!.amount;
     const currency = booking?.currency ?? packageBooking!.currency;
     if (

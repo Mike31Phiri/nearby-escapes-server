@@ -31,6 +31,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ConfirmCheckInDto } from './dto/confirm-check-in.dto';
 import type { User } from '@prisma/client';
+import { Public } from '../auth/decorators/public.decorator';
 
 @ApiTags('Bookings')
 @ApiBearerAuth('access-token')
@@ -38,6 +39,7 @@ import type { User } from '@prisma/client';
 export class BookingsController {
   constructor(private bookingsService: BookingsService) {}
 
+  @Public()
   @UseGuards(OptionalJwtAuthGuard)
   @Post()
   @ApiOperation({ summary: 'Create a new booking' })

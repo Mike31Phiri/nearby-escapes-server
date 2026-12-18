@@ -22,7 +22,7 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
         findUnique: jest.fn(),
       },
       notification: {
-        create: jest.fn().mockResolvedValue({ id: 'notif_1' }),
+        create: jest.fn().mockRejectedValue(new Error('Notification storage unavailable')),
       },
       invoice: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -128,7 +128,7 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
       invoice: { ...mockBooking.invoice, verifiedAt: new Date(), verifiedByHostId: 'host_1' },
       payout,
     });
-    prisma.user.findUnique.mockResolvedValue({ id: 'guest_1', role: 'GUEST' });
+    prisma.user.findUnique.mockResolvedValue({ id: 'guest_1', role: 'CUSTOMER' });
     prisma.booking.findUniqueOrThrow.mockResolvedValue({
       ...mockBooking,
       status: 'CHECKED_IN',

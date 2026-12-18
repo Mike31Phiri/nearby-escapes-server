@@ -60,6 +60,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Public } from '../auth/decorators/public.decorator';
 import type { User } from '@prisma/client';
 import { PropertyStatus } from '@prisma/client';
 import { BadRequestException } from '@nestjs/common';
@@ -69,6 +70,21 @@ import {
 } from './dto/create-listing-unified.dto';
 
 const PROPERTY_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
+
+export function propertyImageFileFilter(
+  _request: unknown,
+  file: Express.Multer.File,
+  callback: (error: Error | null, acceptFile: boolean) => void,
+) {
+  if (PROPERTY_IMAGE_MIMES.includes(file.mimetype)) {
+    callback(null, true);
+  } else {
+    callback(
+      new BadRequestException(`Unsupported image type: ${file.mimetype}`),
+      false,
+    );
+  }
+}
 
 @ApiTags('Properties')
 @Controller('properties')
@@ -91,6 +107,7 @@ export class PropertiesController {
     return this.propertiesService.createUnifiedListing(host.id, dto);
   }
 
+  @Public()
   @Get()
   @ApiOperation({
     summary: 'Search and filter properties',
@@ -99,6 +116,7 @@ export class PropertiesController {
     return this.propertiesService.searchProperties(query);
   }
 
+  @Public()
   @Get('tags/available')
   @ApiOperation({
     summary:
@@ -108,6 +126,7 @@ export class PropertiesController {
     return this.propertiesService.getAllAvailableTags();
   }
 
+  @Public()
   @Get('discover')
   @ApiOperation({
     summary:
@@ -117,6 +136,7 @@ export class PropertiesController {
     return this.propertiesService.filterByTags(query);
   }
 
+  @Public()
   @Get('sample-images')
   @ApiOperation({
     summary:
@@ -132,6 +152,7 @@ export class PropertiesController {
     );
   }
 
+  @Public()
   @Get('units/:unitType/:unitId/tags')
   @ApiOperation({
     summary: 'Get tags for a specific Stay, Experience, or Transport unit',
@@ -143,6 +164,7 @@ export class PropertiesController {
     return this.propertiesService.getTags(unitType, unitId);
   }
 
+  @Public()
   @Get('units/:unitType/:unitId/recommendations')
   @ApiOperation({
     summary:
@@ -206,6 +228,7 @@ export class PropertiesController {
     return this.propertiesService.saveDraft(host.id, dto);
   }
 
+  @Public()
   @Get('host/:hostId')
   @ApiOperation({
     summary:
@@ -215,6 +238,7 @@ export class PropertiesController {
     return this.propertiesService.findByHost(hostId, PropertyStatus.ACTIVE);
   }
 
+  @Public()
   @Get(':id')
   @ApiOperation({
     summary: 'Single property detail with all units',
@@ -223,12 +247,14 @@ export class PropertiesController {
     return this.propertiesService.findOneFromDb(id);
   }
 
+  @Public()
   @Get(':id/tags')
   @ApiOperation({ summary: 'All tags for a property' })
   getPropertyTags(@Param('id') id: string) {
     return this.propertiesService.getTags('property', id);
   }
 
+  @Public()
   @Get(':id/recommendations')
   @ApiOperation({ summary: 'All curated recommendations for a property' })
   getPropertyRecommendations(@Param('id') id: string) {
@@ -374,6 +400,7 @@ export class PropertiesController {
 
   // ── STAYS UNITS (Rooms / chalets / flats under a STAY property) ─────────────
 
+  @Public()
   @Get(':id/stays')
   @ApiOperation({ summary: 'List all stay units for a property' })
   listStays(@Param('id') id: string) {
@@ -425,6 +452,7 @@ export class PropertiesController {
 
   // ── EXPERIENCE UNITS (Packages / tours under an EXPERIENCE property) ─────────
 
+  @Public()
   @Get(':id/experiences')
   @ApiOperation({ summary: 'List all experience packages for a property' })
   listExperiences(@Param('id') id: string) {
@@ -481,6 +509,7 @@ export class PropertiesController {
 
   // ── TRANSPORT UNITS (Routes / vehicles under a TRANSPORT property) ──────────
 
+  @Public()
   @Get(':id/transport')
   @ApiOperation({ summary: 'List all transport routes for a property' })
   listTransports(@Param('id') id: string) {
@@ -543,16 +572,7 @@ export class PropertiesController {
   @UseInterceptors(
     FilesInterceptor('files', 10, {
       limits: { fileSize: 10 * 1024 * 1024 },
-      fileFilter: (_request, file, callback) => {
-        if (PROPERTY_IMAGE_MIMES.includes(file.mimetype)) {
-          callback(null, true);
-        } else {
-          callback(
-            new BadRequestException(`Unsupported image type: ${file.mimetype}`),
-            false,
-          );
-        }
-      },
+      fileFilter: propertyImageFileFilter,
     }),
   )
   @ApiConsumes('multipart/form-data')
@@ -643,6 +663,7 @@ export class PropertiesController {
 
   // ─ STAYS policies ─
 
+  @Public()
   @Get(':id/stays/:stayId/policies')
   @ApiOperation({ summary: 'Get all policies for a stay unit (public)' })
   getStayPolicies(@Param('stayId') stayId: string) {
@@ -691,6 +712,7 @@ export class PropertiesController {
 
   // ─ EXPERIENCES policies ─
 
+  @Public()
   @Get(':id/experiences/:experienceId/policies')
   @ApiOperation({ summary: 'Get all policies for an experience unit (public)' })
   getExperiencePolicies(@Param('experienceId') experienceId: string) {
@@ -743,6 +765,7 @@ export class PropertiesController {
 
   // ─ TRANSPORT policies ─
 
+  @Public()
   @Get(':id/transport/:transportId/policies')
   @ApiOperation({ summary: 'Get all policies for a transport unit (public)' })
   getTransportPolicies(@Param('transportId') transportId: string) {
@@ -948,6 +971,7 @@ export class PropertiesController {
     );
   }
 
+  @Public()
   @Get(':id/policies')
   @ApiOperation({ summary: 'Public: Fetch Property Policies' })
   async getPropertyPolicies(@Param('id') id: string) {

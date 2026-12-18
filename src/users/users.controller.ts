@@ -6,6 +6,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { User } from '@prisma/client';
+import { Public } from '../auth/decorators/public.decorator';
 
 @ApiTags('Users')
 @ApiBearerAuth('access-token')
@@ -27,6 +28,7 @@ export class UsersController {
     return this.usersService.getProfile(user.id);
   }
 
+  @Public()
   @Get(':id')
   @ApiOperation({ summary: 'Any user profile (public)' })
   findOne(@Param('id') id: string) {

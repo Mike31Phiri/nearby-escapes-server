@@ -5,18 +5,21 @@ import { CreateReviewDto } from './dto/create-review.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { User } from '@prisma/client';
+import { Public } from '../auth/decorators/public.decorator';
 
 @ApiTags('Reviews')
 @Controller('reviews')
 export class ReviewsController {
   constructor(private reviewsService: ReviewsService) {}
 
+  @Public()
   @Get('property/:propertyId')
   @ApiOperation({ summary: 'Reviews for a property' })
   findByProperty(@Param('propertyId') propertyId: string) {
     return this.reviewsService.findByProperty(propertyId);
   }
 
+  @Public()
   @Get('listing/:listingId')
   @ApiOperation({ summary: 'Reviews for a listing (backwards compatible)' })
   findByListing(@Param('listingId') listingId: string) {

@@ -16,6 +16,7 @@ import { CreateTokenDto } from './dto/create-token.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { User } from '@prisma/client';
+import { Public } from '../auth/decorators/public.decorator';
 
 @ApiTags('Payments')
 @Controller('payments')
@@ -79,6 +80,7 @@ export class PaymentsController {
    * DPO Step 3: Server-to-server IPN webhook callback
    * POST /api/payments/dpo/webhook
    */
+  @Public()
   @Post('dpo/webhook')
   @Version(['1', VERSION_NEUTRAL])
   @HttpCode(HttpStatus.OK)

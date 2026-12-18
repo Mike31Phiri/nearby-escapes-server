@@ -1,0 +1,153 @@
+jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
+
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BookingsService } from './bookings.service';
+
+describe('BookingsService', () => {
+  let prisma: any;
+  let service: BookingsService;
+  beforeEach(() => {
+    prisma = {
+      booking: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn(), updateMany: jest.fn() },
+      packageBooking: { findMany: jest.fn().mockResolvedValue([]) },
+      user: { findUnique: jest.fn(), create: jest.fn() },
+      property: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+      stay: { findMany: jest.fn(), update: jest.fn() },
+      stayDateBlock: { findMany: jest.fn().mockResolvedValue([]) },
+      stayInventory: { findMany: jest.fn().mockResolvedValue([{ id: 'inv1', total: 2, available: 2 }]), aggregate: jest.fn(), updateMany: jest.fn() },
+      stayBooking: { create: jest.fn(), findUnique: jest.fn(), update: jest.fn(), aggregate: jest.fn().mockResolvedValue({ _sum: { units: 0 } }) },
+      transport: { findMany: jest.fn(), update: jest.fn() },
+      transportInventory: { findMany: jest.fn().mockResolvedValue([{ id: 'transInv1', available: 5 }]), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      transportBooking: { create: jest.fn(), findUnique: jest.fn() },
+      experienceSlot: { findMany: jest.fn().mockResolvedValue([{ id: 'slot1', startTime: '10:00', maxCapacity: 4 }]) },
+      experienceBooking: { create: jest.fn(), aggregate: jest.fn().mockResolvedValue({ _sum: { guests: 0 } }) },
+      notification: { create: jest.fn().mockResolvedValue({ id: 'n1' }) },
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'inv1' }]),
+      $transaction: jest.fn(async (fn: any) => fn(prisma)),
+    };
+    const notifications = { sendBookingStatusUpdate: jest.fn(), onBookingCreated: jest.fn().mockResolvedValue(undefined), onBookingConfirmed: jest.fn().mockResolvedValue(undefined), onBookingCancelled: jest.fn().mockResolvedValue(undefined), enqueueHoldExpired: jest.fn().mockResolvedValue(undefined) };
+    service = new BookingsService(prisma, notifications as any, { add: jest.fn().mockResolvedValue(undefined) } as any);
+  });
+
+  it('requires a property identifier when creating a booking', async () => {
+    await expect(service.create(undefined, {} as any)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('creates a date-based stay booking and schedules its pending hold', async () => {
+    const host = { id: 'h1', name: 'Host', email: 'host@example.com' };
+    prisma.property.findUnique.mockResolvedValue({
+      id: 'p1', hostId: 'h1', type: 'STAY', status: 'ACTIVE', name: 'Cabin', currency: 'ZMW', draftData: {},
+      host, stays: [{ id: 's1', rate: 10000 }], experiences: [], transports: [],
+    });
+    prisma.stayDateBlock.findMany.mockResolvedValue([{ checkOutAt: new Date('2026-12-01T00:00:00Z') }]);
+    service['bookingEventsQueue'].add.mockRejectedValue(new Error('queue unavailable'));
+    service['notifications'].onBookingCreated.mockRejectedValue(new Error('notification unavailable'));
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => ({ id: where.id || 'guest1', role: 'CUSTOMER', email: 'guest@example.com', name: 'Guest', phone: '0970000000' }));
+    prisma.$queryRaw.mockResolvedValue([{ id: 'inv1' }]);
+    prisma.booking.count = jest.fn().mockResolvedValue(0);
+    prisma.booking.create = jest.fn().mockResolvedValue({ id: 'b1' });
+    prisma.booking.findUniqueOrThrow.mockResolvedValue({ id: 'b1', bookingRef: 'NE-2026-0001', guestId: 'guest1', hostId: 'h1', status: 'PENDING', amount: 20000, currency: 'ZMW', expiresAt: new Date(Date.now() + 600000), property: { id: 'p1', name: 'Cabin', type: 'STAY', location: 'Town' }, createdAt: new Date() });
+    const result = await service.create('guest1', { propertyId: 'p1', stayId: 's1', guests: 2, checkIn: '2027-01-02', checkOut: '2027-01-04' } as any);
+    expect(result).toMatchObject({ id: 'b1', status: 'pending', bookingRef: 'NE-2026-0001' });
+    expect(prisma.stayBooking.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ stayId: 's1', guests: 2 }) }));
+  });
+
+  it('creates experience and transport bookings through their capacity checks', async () => {
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => ({ id: where.id || 'guest1', role: 'CUSTOMER', email: 'guest@example.com', name: 'Guest', phone: '0970000000' }));
+    prisma.booking.count = jest.fn().mockResolvedValue(1);
+    prisma.booking.create = jest.fn().mockResolvedValue({ id: 'b2' });
+    prisma.booking.findUniqueOrThrow.mockImplementation(async ({ where }: any) => ({ id: where.id, bookingRef: 'NE-2026-0002', guestId: 'guest1', hostId: 'h1', status: 'PENDING', amount: 20000, currency: 'ZMW', expiresAt: new Date(Date.now() + 600000), property: { id: 'p2', name: 'Activity', type: 'EXPERIENCE', location: 'Town' }, createdAt: new Date() }));
+
+    prisma.property.findUnique.mockResolvedValue({ id: 'p2', hostId: 'h1', type: 'EXPERIENCE', status: 'ACTIVE', name: 'Activity', currency: 'ZMW', host: { id: 'h1', name: 'Host', email: 'host@example.com' }, experiences: [{ id: 'e1', rate: 10000, priceTiers: [{ minGuests: 2, rate: 9000 }, { minGuests: 4, rate: 8000 }] }], stays: [], transports: [] });
+    await service.create('guest1', { propertyId: 'p2', experienceId: 'e1', guests: 2, date: '2027-02-01', experienceSlotId: 'slot1' } as any);
+    expect(prisma.experienceBooking.create).toHaveBeenCalled();
+
+    prisma.property.findUnique.mockResolvedValue({ id: 'p3', hostId: 'h1', type: 'TRANSPORT', status: 'ACTIVE', name: 'Transfer', currency: 'ZMW', host: { id: 'h1', name: 'Host', email: 'host@example.com' }, transports: [{ id: 't1', rate: 10000 }], stays: [], experiences: [] });
+    prisma.booking.create = jest.fn().mockResolvedValue({ id: 'b3' });
+    prisma.booking.findUniqueOrThrow.mockResolvedValue({ id: 'b3', bookingRef: 'NE-2026-0003', guestId: 'guest1', hostId: 'h1', status: 'PENDING', amount: 10000, currency: 'ZMW', expiresAt: new Date(Date.now() + 600000), property: { id: 'p3', name: 'Transfer', type: 'TRANSPORT', location: 'Town' }, createdAt: new Date() });
+    await service.create('guest1', { propertyId: 'p3', transportId: 't1', guests: 1, date: '2027-02-01' } as any);
+    expect(prisma.transportBooking.create).toHaveBeenCalled();
+  });
+
+  it('releases holds only for the owning guest and supports missing booking reads', async () => {
+    prisma.booking.findUnique.mockResolvedValue(null);
+    await expect(service.releaseHold('b1', 'u1')).rejects.toBeInstanceOf(NotFoundException);
+    prisma.booking.findUnique.mockResolvedValue({ id: 'b1', guestId: 'u2', status: 'PENDING' });
+    await expect(service.releaseHold('b1', 'u1')).rejects.toBeInstanceOf(ForbiddenException);
+    prisma.booking.findFirst.mockResolvedValue(null);
+    await expect(service.findOne('b1', 'u1', 'CUSTOMER')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.getReceipt('b1', 'u1', 'CUSTOMER')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.cancel('b1', 'u1')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.hostCancel('b1', 'h1')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.checkOut('b1', 'h1')).rejects.toBeInstanceOf(NotFoundException);
+    prisma.booking.findUnique.mockResolvedValue(null);
+    await expect(service.updateStatus('b1', 'h1', 'CONFIRMED' as any)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('cancels an owned booking, releases a pending hold, and updates booking status', async () => {
+    const base = { id: 'b1', bookingRef: 'R1', propertyId: 'p1', guestId: 'u1', hostId: 'h1', amount: 5000, currency: 'ZMW', status: 'PENDING', paymentStatus: 'UNPAID', property: { id: 'p1', name: 'Cabin', type: 'STAY', location: 'Town', hostId: 'h1' }, createdAt: new Date() };
+    prisma.property.findUnique.mockResolvedValue(null);
+    prisma.booking.findFirst.mockResolvedValue(base);
+    prisma.booking.update.mockResolvedValue({ ...base, status: 'CANCELLED', property: base.property });
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', email: 'guest@example.com', name: 'Guest', role: 'CUSTOMER' });
+    await expect(service.cancel('R1', 'u1')).resolves.toMatchObject({ status: 'cancelled', refundEligible: true, refundAmount: 2500 });
+
+    prisma.booking.findUnique.mockResolvedValue({ ...base, status: 'PENDING' });
+    await expect(service.releaseHold('b1', 'u1')).resolves.toMatchObject({ success: true });
+
+    prisma.booking.findUnique.mockResolvedValue({ ...base, property: { ...base.property, hostId: 'h1' } });
+    prisma.booking.update.mockResolvedValue({ ...base, status: 'CONFIRMED', property: base.property });
+    await expect(service.updateStatus('b1', 'h1', 'CONFIRMED' as any)).resolves.toMatchObject({ status: 'confirmed' });
+  });
+
+  it('allows the host to cancel and check out an eligible stay booking', async () => {
+    const base = { id: 'b2', bookingRef: 'R2', propertyId: 'p1', guestId: 'u1', hostId: 'h1', amount: 5000, currency: 'ZMW', status: 'CHECKED_IN', property: { id: 'p1', name: 'Cabin', type: 'STAY', location: 'Town', hostId: 'h1' }, stayBooking: { bookingId: 'b2', checkedInAt: new Date(), stayInventoryId: 'i1', units: 1 }, createdAt: new Date() };
+    prisma.property.findUnique.mockResolvedValue(null);
+    prisma.booking.findFirst.mockResolvedValue(base);
+    prisma.user.findUnique.mockResolvedValue({ id: 'h1', role: 'HOST', name: 'Host' });
+    prisma.booking.update.mockResolvedValue({ ...base, status: 'CANCELLED' });
+    prisma.notification.create.mockRejectedValue(new Error('notification unavailable'));
+    await expect(service.hostCancel('R2', 'h1', 'maintenance')).resolves.toMatchObject({ status: 'cancelled', inventoryReopened: true });
+
+    prisma.booking.findFirst.mockResolvedValue(base);
+    prisma.booking.update.mockResolvedValue({ ...base, status: 'COMPLETED' });
+    prisma.stayBooking.findUnique.mockResolvedValue(null);
+    await expect(service.checkOut('R2', 'h1')).resolves.toMatchObject({ message: expect.stringContaining('Check-out completed successfully') });
+  });
+
+  it('reads empty booking lists and filters guest list requests', async () => {
+    prisma.booking.findMany.mockResolvedValue([]);
+    await expect(service.getGuestBookingsGrouped('u1')).resolves.toMatchObject({ stats: { totalBookingsCount: 0 } });
+    await expect(service.getGuestBookings('u1', { category: 'upcoming', page: 0, limit: 1 } as any)).resolves.toEqual([]);
+    await expect(service.findMyBookings('u1')).resolves.toEqual([]);
+  });
+
+  it('conditionally confirms payment and safely expires absent holds', async () => {
+    const tx = { booking: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) } };
+    await expect(service.confirmPaidFromGateway(tx, 'b1', new Date())).resolves.toEqual({ count: 1 });
+    prisma.booking.findMany.mockResolvedValue([]);
+    await expect(service.handleExpiredHolds()).resolves.toBeUndefined();
+    prisma.booking.findUnique.mockResolvedValue(null);
+    await expect(service.expireHold('missing')).resolves.toBe(false);
+  });
+
+  it('claims expired holds atomically and processes scheduled expiration batches', async () => {
+    const expired = { id: 'b-expired', bookingRef: 'R-EXPIRED', propertyId: 'p1', status: 'PENDING', expiresAt: new Date(Date.now() - 60_000) };
+    prisma.booking.findUnique.mockResolvedValue(expired);
+    prisma.booking.updateMany.mockResolvedValue({ count: 1 });
+    prisma.property.findUnique.mockResolvedValue(null);
+    await expect(service.expireHold('b-expired')).resolves.toBe(true);
+    prisma.booking.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.expireHold('b-expired')).resolves.toBe(false);
+
+    prisma.booking.findMany.mockResolvedValue([expired]);
+    prisma.booking.updateMany.mockResolvedValue({ count: 1 });
+    await expect(service.handleExpiredHolds()).resolves.toBeUndefined();
+  });
+
+  it('checks missing booking during host check-in and guest confirmation', async () => {
+    prisma.booking.findFirst.mockResolvedValue(null);
+    await expect(service.checkIn('b1', 'h1', {} as any)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.confirmCheckIn('b1', 'u1')).rejects.toBeInstanceOf(NotFoundException);
+  });
+});

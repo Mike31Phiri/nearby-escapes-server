@@ -17,7 +17,7 @@ model User {
   password                 String
   phone                    String?
   avatar                   String?
-  role                     Role               @default(GUEST)
+  role                     Role               @default(CUSTOMER)
   isVerified               Boolean            @default(false)
   verificationStatus       VerificationStatus @default(PENDING)
   verificationCode         String?
@@ -40,72 +40,11 @@ model User {
   createdPolicies          Policy[]           @relation("CreatedPolicies")
   createdPolicyVersions    PolicyVersion[]    @relation("CreatedPolicyVersions")
   properties               Property[]
-  hostApplications         HostApplication[]  @relation("HostApplicationApplicant")
-  reviewedHostApplications HostApplication[]  @relation("HostApplicationReviewer")
   packagesCreated          Package[]          @relation("PackageCreator")
   packageBookings          PackageBooking[]   @relation("PackageGuest")
   reviews                  Review[]
   wishlist                 Wishlist?
   raisedDisputes           Dispute[]          @relation("RaisedDisputes")
-}
-
-model HostApplication {
-  id                         String                    @id @default(uuid())
-  applicantId                String
-  businessName               String
-  businessType               String
-  businessRegistrationNumber String?
-  taxIdentificationNumber    String?
-  registeredAddress          String
-  contactPhone               String?
-  businessDescription        String?
-  status                     HostApplicationStatus     @default(PENDING)
-  reviewNotes                String?
-  reviewedById               String?
-  reviewedAt                 DateTime?
-  createdAt                  DateTime                  @default(now())
-  updatedAt                  DateTime                  @updatedAt
-  applicant                  User                      @relation("HostApplicationApplicant", fields: [applicantId], references: [id], onDelete: Cascade)
-  reviewer                   User?                     @relation("HostApplicationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
-  documents                  HostApplicationDocument[]
-  locations                  HostApplicationLocation[]
-
-  @@index([applicantId, status, createdAt])
-  @@index([status, createdAt])
-  @@index([reviewedById])
-}
-
-model HostApplicationDocument {
-  id               String                      @id @default(uuid())
-  applicationId    String
-  type             HostApplicationDocumentType
-  name             String
-  originalFileName String
-  objectKey        String
-  mimeType         String
-  size             Int
-  createdAt        DateTime                    @default(now())
-  application      HostApplication             @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-
-  @@unique([applicationId, objectKey])
-  @@index([applicationId, type])
-}
-
-model HostApplicationLocation {
-  id            String          @id @default(uuid())
-  applicationId String
-  name          String
-  address       String
-  district      String?
-  province      String?
-  country       String          @default("Zambia")
-  latitude      Float?
-  longitude     Float?
-  createdAt     DateTime        @default(now())
-  application   HostApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-
-  @@index([applicationId])
-  @@index([province, district])
 }
 
 model Property {
@@ -935,24 +874,10 @@ model MediaAsset {
 }
 
 enum Role {
-  GUEST
+  CUSTOMER
   HOST
   ADMIN
   SUPER_ADMIN
-}
-
-enum HostApplicationStatus {
-  PENDING
-  APPROVED
-  REJECTED
-}
-
-enum HostApplicationDocumentType {
-  PACRA_REGISTRATION
-  TPIN_CERTIFICATE
-  OPERATING_LICENSE
-  INSURANCE
-  OTHER
 }
 
 enum PropertyType {

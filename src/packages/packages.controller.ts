@@ -17,12 +17,14 @@ import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { BookPackageDto, CreatePackageDto, UpdatePackageDto } from './dto/packages.dto';
 import { PackagesService } from './packages.service';
+import { Public } from '../auth/decorators/public.decorator';
 
 @ApiTags('Packages')
 @Controller('packages')
 export class PackagesController {
   constructor(private readonly packages: PackagesService) {}
 
+  @Public()
   @Get()
   @ApiOperation({ summary: 'List published curated packages' })
   list() {
@@ -51,12 +53,14 @@ export class PackagesController {
     return this.packages.releaseHold(bookingRef, user.id);
   }
 
+  @Public()
   @Get(':idOrSlug')
   @ApiOperation({ summary: 'Get a published package and its fixed inclusions' })
   findOne(@Param('idOrSlug') idOrSlug: string) {
     return this.packages.findPublished(idOrSlug);
   }
 
+  @Public()
   @UseGuards(OptionalJwtAuthGuard)
   @Post(':idOrSlug/book')
   @ApiOperation({ summary: 'Reserve every package inclusion under one 10-minute payment hold' })

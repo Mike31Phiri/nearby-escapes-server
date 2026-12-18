@@ -28,7 +28,9 @@ import { ResendVerificationDto } from './dto/resend-verification.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from './guards/optional-jwt-auth.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
+import { Public } from './decorators/public.decorator';
 import type { User } from '@prisma/client';
+import { Role } from '@prisma/client';
 
 const COOKIE_NAME = 'access_token';
 
@@ -40,13 +42,14 @@ export class AuthController {
     private config: ConfigService,
   ) {}
 
+  @Public()
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
-    summary: 'Register a guest account',
+    summary: 'Register a customer account',
     description:
-      'Creates a guest account without email verification. Returns a JWT and sets the access_token cookie.',
+      'Creates a customer account without email verification. Returns a JWT and sets the access_token cookie.',
   })
   @ApiBody({ type: RegisterDto })
   @ApiResponse({
@@ -65,7 +68,7 @@ export class AuthController {
           id: 'user-id',
           email: 'john@example.com',
           name: 'John Banda',
-          role: 'guest',
+          role: 'customer',
         },
         message: 'Registration successful. Your account is ready to use.',
       },
@@ -84,15 +87,23 @@ export class AuthController {
     @Body() dto: RegisterDto,
     @Res({ passthrough: true }) res: any,
   ) {
-    const { user, token, message } = await this.authService.register(dto);
-    this.setCookie(res, token);
-    return {
-      accessToken: token,
-      user,
-      message,
-    };
+    return this.registerWithRole(dto, 'CUSTOMER' as Role, res);
   }
 
+  @Public()
+  @Post('host/register')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Register a host account and initialize its profile' })
+  @ApiBody({ type: RegisterDto })
+  async registerHost(
+    @Body() dto: RegisterDto,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    return this.registerWithRole(dto, Role.HOST, res);
+  }
+
+  @Public()
   @Post('verify-email')
   @Throttle({ default: { limit: 5, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
@@ -118,6 +129,7 @@ export class AuthController {
     return this.authService.verifyEmail(dto);
   }
 
+  @Public()
   @Post('resend-verification')
   @Throttle({ default: { limit: 3, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
@@ -137,6 +149,7 @@ export class AuthController {
     return this.authService.resendVerificationCode(dto);
   }
 
+  @Public()
   @Post('login')
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
@@ -162,7 +175,7 @@ export class AuthController {
           id: 'user-id',
           email: 'john@example.com',
           name: 'John Banda',
-          role: 'guest',
+          role: 'customer',
         },
       },
     },
@@ -172,13 +185,45 @@ export class AuthController {
     status: 401,
     description: 'Invalid credentials or suspended account.',
   })
+  @ApiResponse({ status: 403, description: 'Account role does not match this portal.' })
   @ApiResponse({ status: 429, description: 'Login rate limit exceeded.' })
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
-    const { token, user } = await this.authService.login(dto);
+    return this.loginWithRole(dto, 'CUSTOMER' as Role, res);
+  }
+
+  @Public()
+  @Post('host/login')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Host portal login' })
+  @ApiBody({ type: LoginDto })
+  async hostLogin(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
+    return this.loginWithRole(dto, Role.HOST, res);
+  }
+
+  @Public()
+  @Post('admin/login')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Admin portal login' })
+  @ApiBody({ type: LoginDto })
+  async adminLogin(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
+    return this.loginWithRole(dto, Role.ADMIN, res);
+  }
+
+  private async registerWithRole(dto: RegisterDto, role: Role, res: any) {
+    const { token, user, message } = await this.authService.register(dto, role);
+    this.setCookie(res, token);
+    return { accessToken: token, user, message };
+  }
+
+  private async loginWithRole(dto: LoginDto, role: Role, res: any) {
+    const { token, user } = await this.authService.login(dto, role);
     this.setCookie(res, token);
     return { user, accessToken: token };
   }
 
+  @Public()
   @Post('logout')
   @UseGuards(OptionalJwtAuthGuard)
   @HttpCode(HttpStatus.OK)
@@ -223,8 +268,8 @@ export class AuthController {
           id: 'user-id',
           email: 'john@example.com',
           name: 'John Banda',
-          role: 'guest',
-          roles: ['guest'],
+          role: 'customer',
+          roles: ['customer'],
           isVerified: true,
         },
       },
@@ -238,6 +283,7 @@ export class AuthController {
     return { user: this.authService.sanitize(user) };
   }
 
+  @Public()
   @Post('forgot-password')
   @Throttle({ default: { limit: 5, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)
@@ -260,6 +306,7 @@ export class AuthController {
     return this.authService.forgotPassword(dto);
   }
 
+  @Public()
   @Post('reset-password')
   @Throttle({ default: { limit: 5, ttl: 900000 } })
   @HttpCode(HttpStatus.OK)

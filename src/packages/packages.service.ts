@@ -12,17 +12,20 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { BOOKING_EVENTS_QUEUE, PACKAGE_HOLD_EXPIRED_JOB } from '../queues/queues.constants';
 import { BookPackageDto, CreatePackageDto, PackageInclusionInputDto, UpdatePackageDto } from './dto/packages.dto';
+import { BookingAvailabilityService } from '../bookings/booking-availability.service';
 
 const PACKAGE_BOOKING_LOCK_KEY = 94721531;
 const PAYMENT_HOLD_MS = 10 * 60 * 1000;
 const LUSAKA_OFFSET = '+02:00';
 
+/** Coordinates package booking workflows using shared booking capacity checks. */
 @Injectable()
 export class PackagesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     @InjectQueue(BOOKING_EVENTS_QUEUE) private readonly bookingQueue: Queue,
+    private readonly availability: BookingAvailabilityService = new BookingAvailabilityService(),
   ) {}
 
   async listPublished() {
@@ -170,7 +173,7 @@ export class PackagesService {
             email,
             name: dto.customerName?.trim() || 'Guest',
             phone: dto.customerPhone?.trim() || '',
-            role: 'GUEST',
+            role: 'CUSTOMER',
             password: '',
           },
         });
@@ -183,7 +186,7 @@ export class PackagesService {
     const expiresAt = new Date(now.getTime() + PAYMENT_HOLD_MS);
     const packageAmount = pkg.pricePerGuest * dto.guests;
     const booking = await this.prisma.$transaction(async (tx) => {
-      await this.lockPackageInventory(tx, pkg.inclusions);
+      await this.availability.lockPackageInventory(tx, pkg.inclusions);
       const referenceYear = now.getFullYear();
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(${PACKAGE_BOOKING_LOCK_KEY})`;
       const packageCount = await tx.packageBooking.count();
@@ -264,7 +267,7 @@ export class PackagesService {
             select: { id: true },
           });
           if (block) throw new ConflictException(`The included stay ${inclusion.title} is blocked by its host.`);
-          const inventory = await this.findStayInventory(tx, stay.id, checkIn, checkOut, units, now);
+          const inventory = await this.availability.findStayInventory(tx, stay.id, checkIn, checkOut, units, now);
           if (!inventory) throw new ConflictException(`The included stay ${inclusion.title} is not available for the selected dates.`);
           data.stayBooking = { create: { stayId: stay.id, stayInventoryId: inventory.id, checkIn, checkOut, guests: dto.guests, units } };
         } else if (inclusion.type === 'EXPERIENCE') {
@@ -275,28 +278,16 @@ export class PackagesService {
             where: { id: inclusion.experienceSlot.id, experienceId: exp.id, isActive: true, deletedAt: null },
           });
           if (!activeExperience || !slot) throw new ConflictException(`The included experience ${inclusion.title} or its slot is no longer active.`);
-          const localStart = new Date(`${itemDate}T${slot.startTime}:00.000${LUSAKA_OFFSET}`);
-          if (localStart <= now) throw new BadRequestException(`The included experience ${inclusion.title} is already in the past.`);
-          const nextDay = new Date(`${this.addDays(itemDate, 1)}T00:00:00.000Z`);
           const dayStart = new Date(`${itemDate}T00:00:00.000Z`);
-          const aggregate = await tx.experienceBooking.aggregate({
-            where: {
-              experienceSlotId: slot.id,
-              date: { gte: dayStart, lt: nextDay },
-              booking: { OR: [{ status: { in: ['CONFIRMED', 'CHECKED_IN', 'COMPLETED'] } }, { status: 'PENDING', expiresAt: { gt: now } }] },
-            },
-            _sum: { guests: true },
-          });
-          if ((aggregate._sum.guests ?? 0) + dto.guests > slot.maxCapacity) {
-            throw new ConflictException(`The included experience ${inclusion.title} does not have enough capacity.`);
-          }
+          const localStart = new Date(`${itemDate}T${slot.startTime}:00.000${LUSAKA_OFFSET}`);
+          await this.availability.checkExperienceCapacity(tx, exp.id, slot.id, dayStart, dto.guests, now, localStart);
           data.experienceBooking = { create: { experienceId: exp.id, experienceSlotId: slot.id, date: dayStart, guests: dto.guests, ratePerGuest: exp.rate } };
         } else {
           const transport = inclusion.transport;
           if (!transport) throw new BadRequestException('Transport inclusions need a transport service.');
           const activeTransport = await tx.transport.findFirst({ where: { id: transport.id, isActive: true, deletedAt: null } });
           if (!activeTransport) throw new ConflictException(`The included transport ${inclusion.title} is no longer active.`);
-          const inventory = await this.findTransportInventory(tx, transport.id, dto.guests);
+          const inventory = await this.availability.findTransportInventory(tx, transport.id, dto.guests);
           if (!inventory) throw new ConflictException(`The included transport ${inclusion.title} does not have enough capacity.`);
           const held = await tx.transportInventory.updateMany({
             where: { id: inventory.id, available: { gte: dto.guests } },
@@ -452,43 +443,6 @@ export class PackagesService {
       }
     }
     return transition;
-  }
-
-  private async findStayInventory(tx: any, stayId: string, checkIn: Date, checkOut: Date, units: number, now: Date) {
-    const candidates = await tx.stayInventory.findMany({
-      where: { stayId, isActive: true, deletedAt: null },
-      orderBy: { createdAt: 'asc' },
-    });
-    for (const inventory of candidates) {
-      const reserved = await tx.stayBooking.aggregate({
-        where: {
-          stayInventoryId: inventory.id,
-          checkIn: { lt: checkOut },
-          checkOut: { gt: checkIn },
-          booking: { OR: [{ status: { in: ['CONFIRMED', 'CHECKED_IN'] } }, { status: 'PENDING', expiresAt: { gt: now } }] },
-        },
-        _sum: { units: true },
-      });
-      if ((reserved._sum.units ?? 0) + units <= inventory.total) return inventory;
-    }
-    return null;
-  }
-
-  private async findTransportInventory(tx: any, transportId: string, guests: number) {
-    const inventory = await tx.transportInventory.findMany({
-      where: { transportId, isActive: true, deletedAt: null, available: { gte: guests } },
-      orderBy: { createdAt: 'asc' },
-    });
-    return inventory[0] ?? null;
-  }
-
-  private async lockPackageInventory(tx: any, inclusions: any[]) {
-    const stayIds = [...new Set(inclusions.filter((i) => i.type === 'STAY' && i.stayId).map((i) => i.stayId))].sort();
-    const experienceSlotIds = [...new Set(inclusions.filter((i) => i.type === 'EXPERIENCE' && i.experienceSlotId).map((i) => i.experienceSlotId))].sort();
-    const transportIds = [...new Set(inclusions.filter((i) => i.type === 'TRANSPORT' && i.transportId).map((i) => i.transportId))].sort();
-    if (stayIds.length) await tx.$queryRaw`SELECT "id" FROM "StayInventory" WHERE "stayId" IN (${Prisma.join(stayIds)}) AND "isActive" = true AND "deletedAt" IS NULL ORDER BY "id" FOR UPDATE`;
-    if (experienceSlotIds.length) await tx.$queryRaw`SELECT "id" FROM "ExperienceSlot" WHERE "id" IN (${Prisma.join(experienceSlotIds)}) AND "isActive" = true AND "deletedAt" IS NULL ORDER BY "id" FOR UPDATE`;
-    if (transportIds.length) await tx.$queryRaw`SELECT "id" FROM "TransportInventory" WHERE "transportId" IN (${Prisma.join(transportIds)}) AND "isActive" = true AND "deletedAt" IS NULL ORDER BY "id" FOR UPDATE`;
   }
 
   private async validateInclusions(items: PackageInclusionInputDto[]) {

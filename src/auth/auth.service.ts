@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -16,6 +17,7 @@ import { VerifyEmailDto } from './dto/verify-email.dto';
 import { ResendVerificationDto } from './dto/resend-verification.dto';
 import * as bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
+import { Role } from '@prisma/client';
 
 @Injectable()
 export class AuthService {
@@ -26,7 +28,7 @@ export class AuthService {
     private config: ConfigService,
   ) {}
 
-  async register(dto: RegisterDto) {
+  async register(dto: RegisterDto, role: Role = 'CUSTOMER' as Role) {
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
@@ -43,7 +45,7 @@ export class AuthService {
         password: hashed,
         name: dto.name,
         phone: dto.phone || null,
-        role: 'GUEST',
+        role,
         isVerified: true,
         verificationStatus: 'VERIFIED',
         verificationCode: null,
@@ -52,7 +54,7 @@ export class AuthService {
     });
 
     return {
-      token: this.signToken(user.id, user.email, user.authTokenVersion),
+      token: this.signToken(user.id, user.email, user.role, user.authTokenVersion),
       user: this.sanitize(user),
       message: 'Registration successful. Your account is ready to use.',
     };
@@ -69,7 +71,7 @@ export class AuthService {
     return { message: 'Email verification is disabled.' };
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, expectedRole: Role) {
     const user = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
@@ -77,6 +79,10 @@ export class AuthService {
 
     const valid = await bcrypt.compare(dto.password, user.password);
     if (!valid) throw new UnauthorizedException('Invalid email or password');
+
+    if (user.role !== expectedRole) {
+      throw new ForbiddenException('This account cannot access this portal.');
+    }
 
     if (user.verificationStatus === 'SUSPENDED') {
       throw new UnauthorizedException({
@@ -103,6 +109,7 @@ export class AuthService {
       token: this.signToken(
         authenticatedUser.id,
         authenticatedUser.email,
+        authenticatedUser.role,
         authenticatedUser.authTokenVersion,
       ),
       user: this.sanitize(authenticatedUser),
@@ -172,13 +179,13 @@ export class AuthService {
       deletedAt,
       ...rest
     } = user;
-    const role = (user.role || 'GUEST').toLowerCase();
+    const role = (user.role || 'CUSTOMER').toLowerCase();
     const isHost = role === 'host';
 
     return {
       ...rest,
       // Frontend expects roles: UserRole[] (array) where hosts retain guest booking capabilities
-      roles: isHost ? ['guest', 'host'] : [role],
+      roles: isHost ? ['customer', 'host'] : [role],
       role,
       isVerified: Boolean(user.isVerified),
       verificationStatus: user.verificationStatus || (user.isVerified ? 'VERIFIED' : 'PENDING'),
@@ -187,7 +194,12 @@ export class AuthService {
     };
   }
 
-  signToken(sub: string, email: string, authTokenVersion = 0): string {
-    return this.jwt.sign({ sub, email, authTokenVersion });
+  signToken(
+    sub: string,
+    email: string,
+    role: Role,
+    authTokenVersion = 0,
+  ): string {
+    return this.jwt.sign({ sub, email, role, authTokenVersion });
   }
 }
