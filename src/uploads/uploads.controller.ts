@@ -63,7 +63,7 @@ export class UploadsController {
   ) {}
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('HOST', 'CUSTOMER')
+  @Roles('HOST', 'GUEST')
   @Post('avatar')
   @UseInterceptors(
     FileInterceptor('avatar', {

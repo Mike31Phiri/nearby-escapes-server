@@ -66,7 +66,6 @@ import { PropertyStatus } from '@prisma/client';
 import { BadRequestException } from '@nestjs/common';
 import {
   CreateUnifiedListingDto,
-  CreateUnifiedListingResponseDto,
 } from './dto/create-listing-unified.dto';
 
 const PROPERTY_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -86,8 +85,8 @@ export function propertyImageFileFilter(
   }
 }
 
-@ApiTags('Properties')
-@Controller('properties')
+@ApiTags('Listings')
+@Controller(['listings', 'properties'])
 export class PropertiesController {
   constructor(
     private readonly propertiesService: PropertiesService,
@@ -95,16 +94,25 @@ export class PropertiesController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
-  @Post('unified')
+  @Post()
   @ApiOperation({ summary: 'Create a property with its type-specific details' })
-  @ApiResponse({ status: 201, type: CreateUnifiedListingResponseDto })
+  @ApiResponse({ status: 201, description: 'Returns the complete listing detail, including images and type-specific units.' })
   @ApiBearerAuth('access-token')
   async createUnified(
     @CurrentUser() user: User,
     @Body() dto: CreateUnifiedListingDto,
-  ): Promise<CreateUnifiedListingResponseDto> {
+  ) {
     const host = await this.getPropertyActor(user);
     return this.propertiesService.createUnifiedListing(host.id, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('HOST', 'ADMIN')
+  @Post('unified')
+  @ApiOperation({ summary: 'Alias for creating a complete listing with type-specific details' })
+  @ApiBearerAuth('access-token')
+  createUnifiedAlias(@CurrentUser() user: User, @Body() dto: CreateUnifiedListingDto) {
+    return this.propertiesService.createUnifiedListing(user.id, dto);
   }
 
   @Public()
@@ -265,7 +273,7 @@ export class PropertiesController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
-  @Post()
+  @Post('business')
   @ApiOperation({ summary: 'Create a property business brand' })
   @ApiBearerAuth('access-token')
   async create(@CurrentUser() user: User, @Body() dto: CreatePropertyDto) {

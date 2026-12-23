@@ -50,7 +50,6 @@ import {
 } from '@prisma/client';
 import {
   CreateUnifiedListingDto,
-  CreateUnifiedListingResponseDto,
   UpdateListingStatusResponseDto,
   DeleteListingResponseDto,
   AdjustInventoryDto,
@@ -132,6 +131,12 @@ export class PropertiesService {
       dto.isDraft || dto.status === PropertyStatus.DRAFT
         ? PropertyStatus.DRAFT
         : dto.status || PropertyStatus.ACTIVE;
+    if (
+      status === PropertyStatus.ACTIVE &&
+      (dto.latitude === undefined || dto.longitude === undefined)
+    ) {
+      throw new BadRequestException('Latitude and longitude are required for an active listing');
+    }
 
     const property = await this.prisma.$transaction(async (tx) => {
       const p = await tx.property.create({
@@ -142,6 +147,8 @@ export class PropertiesService {
           name: dto.name,
           description: dto.description || '',
           location: dto.location || '',
+          latitude: dto.latitude,
+          longitude: dto.longitude,
           currency: dto.currency || 'ZMW',
           draftStep:
             dto.draftStep || (status === PropertyStatus.DRAFT ? 1 : null),
@@ -186,12 +193,24 @@ export class PropertiesService {
   }
 
   async update(id: string, hostId: string, dto: UpdatePropertyDto) {
-    await this.assertOwnership(id, hostId);
+    const existing = await this.assertOwnership(id, hostId);
+
+    const activating = dto.isDraft === false || dto.status === PropertyStatus.ACTIVE;
+    const latitude = dto.latitude ?? existing.latitude;
+    const longitude = dto.longitude ?? existing.longitude;
+    if (
+      activating &&
+      (latitude === null || latitude === undefined || longitude === null || longitude === undefined)
+    ) {
+      throw new BadRequestException('Latitude and longitude are required for an active listing');
+    }
 
     const data: any = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.description !== undefined) data.description = dto.description;
     if (dto.location !== undefined) data.location = dto.location;
+    if (dto.latitude !== undefined) data.latitude = dto.latitude;
+    if (dto.longitude !== undefined) data.longitude = dto.longitude;
     if (dto.currency !== undefined) data.currency = dto.currency;
     if (dto.draftStep !== undefined) data.draftStep = dto.draftStep;
     if (dto.draftData !== undefined)
@@ -1089,6 +1108,9 @@ export class PropertiesService {
     if (!property) throw new NotFoundException('Listing not found');
 
     const errors: string[] = [];
+    if (property.latitude === null || property.longitude === null) {
+      errors.push('Exact latitude and longitude are required to publish.');
+    }
     if (!property.name || !property.name.trim())
       errors.push('Listing name is required.');
     if (!property.description || !property.description.trim())
@@ -1154,6 +1176,20 @@ export class PropertiesService {
     if (payload.description !== undefined)
       updateData.description = payload.description;
     if (payload.location !== undefined) updateData.location = payload.location;
+    if (payload.latitude !== undefined) {
+      const latitude = Number(payload.latitude);
+      if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+        throw new BadRequestException('latitude must be between -90 and 90');
+      }
+      updateData.latitude = latitude;
+    }
+    if (payload.longitude !== undefined) {
+      const longitude = Number(payload.longitude);
+      if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        throw new BadRequestException('longitude must be between -180 and 180');
+      }
+      updateData.longitude = longitude;
+    }
     if (payload.currency !== undefined) updateData.currency = payload.currency;
     if (payload.draftData !== undefined) {
       updateData.draftData = payload.draftData
@@ -2171,7 +2207,7 @@ export class PropertiesService {
   async createUnifiedListing(
     hostId: string,
     dto: CreateUnifiedListingDto,
-  ): Promise<CreateUnifiedListingResponseDto> {
+  ) {
     const propertyType = dto.vertical.toUpperCase() as PropertyType;
     const fullLocation = [dto.address, dto.city, dto.province]
       .filter(Boolean)
@@ -2195,8 +2231,10 @@ export class PropertiesService {
           name: dto.title,
           description: dto.description,
           location: fullLocation,
+          latitude: dto.latitude,
+          longitude: dto.longitude,
           currency: dto.currency || 'ZMW',
-          draftData: {
+          draftData: JSON.parse(JSON.stringify({
             city: dto.city,
             province: dto.province,
             address: dto.address,
@@ -2215,7 +2253,14 @@ export class PropertiesService {
                   },
                 }
               : {}),
-          },
+            ...(dto.stayDetails ? { stayDetails: dto.stayDetails } : {}),
+            ...(dto.experienceDetails
+              ? { experienceDetails: dto.experienceDetails }
+              : {}),
+            ...(dto.transportDetails
+              ? { transportDetails: dto.transportDetails }
+              : {}),
+          })),
         },
       });
 
@@ -2457,23 +2502,7 @@ export class PropertiesService {
       return prop;
     });
 
-    const baseSlug = dto.title
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    const slug = `${baseSlug || 'listing'}-${property.id.slice(0, 8)}`;
-
-    return {
-      id: property.id,
-      vertical: dto.vertical,
-      title: property.name,
-      slug,
-      status: 'active',
-      pricePerUnitNgwee: dto.pricePerUnitNgwee,
-      currency: 'ZMW',
-      createdAt: property.createdAt.toISOString(),
-    };
+    return this.findOneFromDb(property.id);
   }
 
   /**
@@ -2506,6 +2535,9 @@ export class PropertiesService {
 
     const s = statusStr.toLowerCase();
     if (s === 'active') {
+      if (property.latitude === null || property.longitude === null) {
+        throw new BadRequestException('Latitude and longitude are required to activate this listing');
+      }
       prismaStatus = PropertyStatus.ACTIVE;
       deletedAt = null;
       returnStatus = 'active';

@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { GlobalJwtAuthGuard } from './auth/guards/global-jwt-auth.guard';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
@@ -20,6 +20,9 @@ import { DisputesModule } from './disputes/disputes.module';
 import { QueuesModule } from './queues/queues.module';
 import { InvoicesModule } from './invoices/invoices.module';
 import { PackagesModule } from './packages/packages.module';
+import { HomeModule } from './home/home.module';
+import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor';
+import { HostApplicationsModule } from './host-applications/host-applications.module';
 /*The consolidation of all the modules */
 @Module({
   imports: [
@@ -42,10 +45,13 @@ import { PackagesModule } from './packages/packages.module';
     QueuesModule,
     InvoicesModule,
     PackagesModule,
+    HomeModule,
+    HostApplicationsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GlobalJwtAuthGuard },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_INTERCEPTOR, useClass: ActivityLogInterceptor },
   ],
 })
 export class AppModule {}

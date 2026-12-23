@@ -68,6 +68,7 @@ export const fullInclude = {
 } as const;
 
 export function formatProperty(property: any) {
+  const savedDraftData = property.draftData as Record<string, any> | null;
   const ratings = property.reviews?.map((r: any) => r.rating) || [];
   const avgRating = ratings.length
     ? Number(
@@ -101,9 +102,17 @@ export function formatProperty(property: any) {
     isDraft: property.status === PropertyStatus.DRAFT,
     draftStep: property.draftStep ?? null,
     draftData: property.draftData ?? null,
+    details:
+      property.type === 'STAY'
+        ? savedDraftData?.stayDetails ?? null
+        : property.type === 'EXPERIENCE'
+          ? savedDraftData?.experienceDetails ?? null
+          : savedDraftData?.transportDetails ?? null,
     name: property.name,
     description: property.description,
     location: property.location,
+    latitude: property.latitude ?? null,
+    longitude: property.longitude ?? null,
     currency: property.currency,
     price: startingPrice,
     priceFormatted: `K${(startingPrice / 100).toFixed(2)}`,

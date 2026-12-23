@@ -173,7 +173,7 @@ export class PackagesService {
             email,
             name: dto.customerName?.trim() || 'Guest',
             phone: dto.customerPhone?.trim() || '',
-            role: 'CUSTOMER',
+            role: 'GUEST',
             password: '',
           },
         });

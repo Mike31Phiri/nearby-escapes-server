@@ -10,6 +10,7 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
   HeadBucketCommand,
+  GetObjectCommand,
   PutObjectCommandInput,
   PutObjectCommandOutput,
   DeleteObjectCommandInput,
@@ -171,6 +172,24 @@ export class S3Service {
       results.push(result);
     }
     return results;
+  }
+
+  async download(key: string): Promise<{ buffer: Buffer; contentType: string }> {
+    try {
+      const result = await this.s3.send(
+        new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+      );
+      if (!result.Body) throw new Error('S3 object body is empty');
+      const bytes = await result.Body.transformToByteArray();
+      return {
+        buffer: Buffer.from(bytes),
+        contentType: result.ContentType || 'application/octet-stream',
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(`S3 download failed for ${key}: ${message}`);
+      throw new InternalServerErrorException('Failed to retrieve host application document');
+    }
   }
 
   async deleteOne(keyOrUrl: string): Promise<void> {

@@ -17,7 +17,7 @@ model User {
   password                 String
   phone                    String?
   avatar                   String?
-  role                     Role               @default(CUSTOMER)
+  role                     Role               @default(GUEST)
   isVerified               Boolean            @default(false)
   verificationStatus       VerificationStatus @default(PENDING)
   verificationCode         String?
@@ -40,6 +40,8 @@ model User {
   createdPolicies          Policy[]           @relation("CreatedPolicies")
   createdPolicyVersions    PolicyVersion[]    @relation("CreatedPolicyVersions")
   properties               Property[]
+  hostApplications         HostApplication[] @relation("HostApplicationApplicant")
+  reviewedHostApplications HostApplication[] @relation("HostApplicationReviewer")
   packagesCreated          Package[]          @relation("PackageCreator")
   packageBookings          PackageBooking[]   @relation("PackageGuest")
   reviews                  Review[]
@@ -55,6 +57,8 @@ model Property {
   name              String
   description       String?                  @default("")
   location          String?                  @default("")
+  latitude          Float?
+  longitude         Float?
   currency          String                   @default("ZMW")
   createdAt         DateTime                 @default(now())
   updatedAt         DateTime                 @updatedAt
@@ -78,6 +82,7 @@ model Property {
   @@index([status, deletedAt])
   @@index([type])
   @@index([createdAt])
+  @@map("listings")
 }
 
 // ─────────────────────────────────────────────
@@ -703,15 +708,43 @@ model WishlistItem {
 // AvailabilitySlot removed — replaced by StayInventory (see Stay section)
 
 model ActivityLog {
-  id        String   @id @default(uuid())
-  action    String
-  userId    String?
-  userRole  String?
-  target    String?
-  type      String
-  metadata  Json?
-  createdAt DateTime @default(now())
-  user      User?    @relation(fields: [userId], references: [id])
+  id           String   @id @default(uuid())
+  action       String
+  actorId      String?
+  userRole     String?
+  target       String?
+  type         String
+  initialValue Json?
+  newValue     Json?
+  metadata     Json?
+  createdAt    DateTime @default(now())
+  actor        User?    @relation(fields: [actorId], references: [id])
+}
+
+model HostApplication {
+  id                        String                @id @default(uuid())
+  applicantId               String
+  businessName              String
+  businessType              String
+  businessRegistrationNumber String?
+  taxIdentificationNumber   String?
+  registeredAddress         String
+  contactPhone              String?
+  businessDescription       String?
+  locations                 Json?
+  documents                 Json?
+  status                    HostApplicationStatus @default(PENDING)
+  reviewNotes               String?
+  reviewedById              String?
+  reviewedAt                DateTime?
+  createdAt                 DateTime              @default(now())
+  updatedAt                 DateTime              @updatedAt
+  applicant                 User                  @relation("HostApplicationApplicant", fields: [applicantId], references: [id], onDelete: Cascade)
+  reviewedBy                User?                 @relation("HostApplicationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([applicantId, status, createdAt])
+  @@index([status, createdAt])
+  @@index([reviewedById])
 }
 
 model Dispute {
@@ -874,10 +907,16 @@ model MediaAsset {
 }
 
 enum Role {
-  CUSTOMER
+  GUEST
   HOST
   ADMIN
   SUPER_ADMIN
+}
+
+enum HostApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 enum PropertyType {

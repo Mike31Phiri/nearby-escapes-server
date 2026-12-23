@@ -8,6 +8,7 @@ import {
   HttpCode,
   HttpStatus,
   Header,
+  GoneException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
@@ -87,20 +88,17 @@ export class AuthController {
     @Body() dto: RegisterDto,
     @Res({ passthrough: true }) res: any,
   ) {
-    return this.registerWithRole(dto, 'CUSTOMER' as Role, res);
+    return this.registerWithRole(dto, 'GUEST' as Role, res);
   }
 
   @Public()
   @Post('host/register')
   @Throttle({ default: { limit: 5, ttl: 60000 } })
-  @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Register a host account and initialize its profile' })
+  @HttpCode(HttpStatus.GONE)
+  @ApiOperation({ summary: 'Retired: apply through POST /host-applications' })
   @ApiBody({ type: RegisterDto })
-  async registerHost(
-    @Body() dto: RegisterDto,
-    @Res({ passthrough: true }) res: any,
-  ) {
-    return this.registerWithRole(dto, Role.HOST, res);
+  registerHost() {
+    throw new GoneException('Direct host registration is disabled. Register as a guest, then submit POST /host-applications for admin review.');
   }
 
   @Public()
@@ -188,7 +186,7 @@ export class AuthController {
   @ApiResponse({ status: 403, description: 'Account role does not match this portal.' })
   @ApiResponse({ status: 429, description: 'Login rate limit exceeded.' })
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
-    return this.loginWithRole(dto, 'CUSTOMER' as Role, res);
+    return this.loginWithRole(dto, 'GUEST' as Role, res);
   }
 
   @Public()

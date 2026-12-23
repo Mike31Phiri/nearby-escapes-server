@@ -297,15 +297,17 @@ export class CreateUnifiedListingDto {
   @IsString()
   address: string;
 
-  @ApiPropertyOptional({ example: -17.8543 })
-  @IsOptional()
+  @ApiProperty({ example: -17.8543, minimum: -90, maximum: 90 })
   @IsNumber()
-  latitude?: number;
+  @Min(-90)
+  @Max(90)
+  latitude: number;
 
-  @ApiPropertyOptional({ example: 25.8567 })
-  @IsOptional()
+  @ApiProperty({ example: 25.8567, minimum: -180, maximum: 180 })
   @IsNumber()
-  longitude?: number;
+  @Min(-180)
+  @Max(180)
+  longitude: number;
 
   @ApiProperty({ description: 'Price per unit in Ngwee (e.g. 450000 = ZMW 4,500.00)', example: 4500000 })
   @IsInt()
@@ -380,6 +382,12 @@ export class CreateUnifiedListingResponseDto {
 
   @ApiProperty({ example: 'ZMW' })
   currency: 'ZMW';
+
+  @ApiPropertyOptional({ example: -17.8543, nullable: true })
+  latitude: number | null;
+
+  @ApiPropertyOptional({ example: 25.8567, nullable: true })
+  longitude: number | null;
 
   @ApiProperty({ example: '2026-09-30T14:30:00.000Z' })
   createdAt: string;
