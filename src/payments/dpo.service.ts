@@ -325,7 +325,7 @@ export class DpoService {
 
     if (transition === 'paid') {
       await this.notifications.enqueueBookingPaid(payment.bookingId);
-      await this.notifications.enqueueInvoiceGeneration(payment.bookingId);
+      await this.notifications.enqueueReceiptGeneration(payment.bookingId);
     } else if (transition === 'late-paid') {
       this.logger.error(
         `Successful payment ${transToken} arrived after booking ${payment.bookingId} was no longer pending; it needs refund/reconciliation.`,
@@ -385,7 +385,7 @@ export class DpoService {
 
     if (transition === 'paid') {
       await this.notifications.enqueuePackageBookingPaid(packagePayment.packageBookingId);
-      await this.notifications.enqueuePackageInvoiceGeneration(packagePayment.packageBookingId);
+      await this.notifications.enqueuePackageReceiptGeneration(packagePayment.packageBookingId);
     } else if (transition === 'late-paid') {
       this.logger.error(`Successful payment ${transToken} arrived after package booking ${packagePayment.packageBooking.bookingRef} expired.`);
       await this.notifications.enqueuePackageLatePayment(packagePayment.packageBookingId);

@@ -1450,12 +1450,12 @@ export class BookingsService {
       })
       .catch(() => null);
 
-    // Create Zoho invoice and email it to the guest
+    // Generate and email the payment receipt to the guest
     await this.notifications
-      .sendInvoiceAfterCheckout(updated)
+      .enqueueReceiptGeneration(updated.id)
       .catch((err: Error) =>
         this.logger.error(
-          `Zoho invoice dispatch failed after checkout: ${err.message}`,
+          `Receipt dispatch failed after checkout: ${err.message}`,
         ),
       );
 

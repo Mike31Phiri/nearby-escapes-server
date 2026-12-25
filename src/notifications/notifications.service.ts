@@ -11,15 +11,16 @@ import {
   PAYMENT_FAILED_JOB,
   PAYMENT_LATE_JOB,
   PAYMENT_SUCCEEDED_JOB,
-  INVOICE_EVENTS_QUEUE,
-  EMAIL_EVENTS_QUEUE,
+  RECEIPT_EVENTS_QUEUE,
+  RECEIPT_GENERATION_JOB,
+  PACKAGE_RECEIPT_GENERATION_JOB,
   BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
-  INVOICE_READY_NOTIFICATION_JOB,
+  RECEIPT_READY_NOTIFICATION_JOB,
   PACKAGE_PAYMENT_SUCCEEDED_JOB,
   PACKAGE_PAYMENT_FAILED_JOB,
   PACKAGE_PAYMENT_LATE_JOB,
   PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
-  PACKAGE_INVOICE_READY_JOB,
+  PACKAGE_RECEIPT_READY_JOB,
 } from '../queues/queues.constants';
 
 // ─── Action label map (frontend relies on this) ───────────────────────────────
@@ -51,10 +52,8 @@ export class NotificationsService {
     private readonly prisma: PrismaService,
     @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
     private readonly notificationQueue: Queue,
-    @InjectQueue(INVOICE_EVENTS_QUEUE)
-    private readonly invoiceQueue: Queue,
-    @InjectQueue(EMAIL_EVENTS_QUEUE)
-    private readonly emailQueue: Queue,
+    @InjectQueue(RECEIPT_EVENTS_QUEUE)
+    private readonly receiptQueue: Queue,
   ) {
     if (config.get<string>('NODE_ENV') !== 'production') {
       this.logger.log(
@@ -242,56 +241,55 @@ export class NotificationsService {
     );
   }
 
-  async enqueueInvoiceReadyNotification(bookingId: string) {
+  async enqueueReceiptReadyNotification(bookingId: string) {
     await this.notificationQueue.add(
-      INVOICE_READY_NOTIFICATION_JOB,
+      RECEIPT_READY_NOTIFICATION_JOB,
       { bookingId },
-      { jobId: `invoice-ready-notification-${bookingId}` },
+      { jobId: `receipt-ready-notification-${bookingId}` },
     );
   }
 
-  async processInvoiceReady(bookingId: string, invoiceNumber?: string) {
+  async processReceiptReady(bookingId: string) {
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
       include: { guest: true, host: true, property: true },
     });
     if (!booking) return;
-    const invoiceLabel = invoiceNumber ? ` Invoice ${invoiceNumber} is ready.` : ' Your invoice is ready.';
     await Promise.all([
       this.push(
         booking.guestId,
         'BOOKING_CONFIRMED',
-        `Check-in invoice ready — ${booking.bookingRef}`,
-        `Your paid booking at ${booking.property.name} is ready for check-in.${invoiceLabel}`,
-        { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'Open Invoice', metadata: { bookingRef: booking.bookingRef, invoiceNumber } },
+        `Receipt ready — ${booking.bookingRef}`,
+        `We received your payment for ${booking.property.name}. Your receipt is in your inbox.`,
+        { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'View Trip Receipt', metadata: { bookingRef: booking.bookingRef } },
       ),
       this.push(
         booking.hostId,
         'BOOKING_CONFIRMED',
-        `Check-in invoice ready — ${booking.bookingRef}`,
-        `${booking.guest.name}'s paid booking at ${booking.property.name} has a check-in invoice.${invoiceLabel}`,
-        { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, invoiceNumber } },
+        `Receipt ready — ${booking.bookingRef}`,
+        `${booking.guest.name}'s paid booking at ${booking.property.name} has a receipt.`,
+        { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef } },
       ),
     ]);
   }
 
-  async enqueuePackageInvoiceGeneration(packageBookingId: string) {
-    await this.invoiceQueue.add(
-      'generate-package-invoice',
+  async enqueuePackageReceiptGeneration(packageBookingId: string) {
+    await this.receiptQueue.add(
+      PACKAGE_RECEIPT_GENERATION_JOB,
       { packageBookingId },
-      { jobId: `package-invoice-${packageBookingId}` },
+      { jobId: `package-receipt-${packageBookingId}` },
     );
   }
 
-  async enqueuePackageInvoiceReadyNotification(packageBookingId: string, invoiceNumber?: string) {
+  async enqueuePackageReceiptReadyNotification(packageBookingId: string) {
     await this.notificationQueue.add(
-      PACKAGE_INVOICE_READY_JOB,
-      { packageBookingId, invoiceNumber },
-      { jobId: `package-invoice-ready-${packageBookingId}` },
+      PACKAGE_RECEIPT_READY_JOB,
+      { packageBookingId },
+      { jobId: `package-receipt-ready-${packageBookingId}` },
     );
   }
 
-  async processPackageInvoiceReady(packageBookingId: string, invoiceNumber?: string) {
+  async processPackageReceiptReady(packageBookingId: string) {
     const booking = await this.prisma.packageBooking.findUnique({
       where: { id: packageBookingId },
       include: {
@@ -301,124 +299,31 @@ export class NotificationsService {
       },
     });
     if (!booking || booking.paymentStatus !== 'PAID') return;
-    const invoiceLabel = invoiceNumber ? ` Invoice ${invoiceNumber} is ready.` : ' The check-in invoice is ready.';
     await this.push(
       booking.guestId,
       'BOOKING_CONFIRMED',
-      `Package invoice ready — ${booking.bookingRef}`,
-      `Your paid ${booking.package.title} package is ready for check-in.${invoiceLabel}`,
-      { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'Open Invoice', metadata: { bookingRef: booking.bookingRef, invoiceNumber } },
+      `Receipt ready — ${booking.bookingRef}`,
+      `We received your payment for ${booking.package.title}. Your receipt is in your inbox.`,
+      { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'View Trip Receipt', metadata: { bookingRef: booking.bookingRef } },
     );
-    const hosts = new Map(booking.bookings.map((item) => [item.hostId, item]));
+    const hosts = new Map<string, any>();
+    for (const item of booking.bookings) hosts.set(item.hostId, item);
     await Promise.all([...hosts.entries()].map(([hostId, item]) =>
       this.push(
         hostId,
         'BOOKING_CONFIRMED',
-        `Package check-in invoice ready — ${booking.bookingRef}`,
-        `${booking.guest.name}'s package includes ${item.property.name}. Verify the package invoice when this inclusion checks in.${invoiceLabel}`,
-        { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, invoiceNumber, propertyId: item.propertyId } },
-      ),
-    ));
-    await this.enqueuePackageInvoiceEmail({
-      packageBookingId,
-      invoiceNumber,
-      invoiceUrl: (await this.prisma.packageInvoice.findUnique({ where: { packageBookingId } }))?.invoiceUrl || undefined,
-    });
-  }
-
-  async enqueuePackageInvoiceEmail(data: {
-    packageBookingId: string;
-    invoiceNumber?: string;
-    invoiceUrl?: string;
-  }) {
-    await this.emailQueue.add('email-package-invoice', data, {
-      jobId: `package-invoice-email-${data.packageBookingId}`,
-    });
-  }
-
-  async processPackageInvoiceEmail(data: {
-    packageBookingId: string;
-    invoiceNumber?: string;
-    invoiceUrl?: string;
-  }) {
-    const booking = await this.prisma.packageBooking.findUnique({
-      where: { id: data.packageBookingId },
-      include: {
-        guest: true,
-        package: true,
-        bookings: { include: { host: true } },
-      },
-    });
-    if (!booking) return;
-    const recipients = new Map<string, { name: string; role: 'guest' | 'host' }>();
-    recipients.set(booking.guest.email, { name: booking.guest.name, role: 'guest' });
-    for (const item of booking.bookings) {
-      recipients.set(item.host.email, { name: item.host.name || 'Host', role: 'host' });
-    }
-    await Promise.all([...recipients.entries()].map(([email, recipient]) =>
-      this.sendInvoiceReadyEmail(
-        email,
-        recipient.name,
-        booking.bookingRef,
-        booking.package.title,
-        data.invoiceNumber,
-        data.invoiceUrl,
+        `Package receipt ready — ${booking.bookingRef}`,
+        `${booking.guest.name}'s package includes ${item.property.name}.`,
+        { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, propertyId: item.propertyId } },
       ),
     ));
   }
 
-  async enqueueInvoiceGeneration(bookingId: string) {
-    await this.invoiceQueue.add(
-      'generate-invoice',
+  async enqueueReceiptGeneration(bookingId: string) {
+    await this.receiptQueue.add(
+      RECEIPT_GENERATION_JOB,
       { bookingId },
-      { jobId: `invoice-${bookingId}` },
-    );
-  }
-
-  async enqueueInvoiceEmail(data: {
-    bookingId: string;
-    invoiceNumber?: string;
-    invoiceUrl?: string;
-  }) {
-    await this.emailQueue.add('email-invoice', data, {
-      jobId: `invoice-email-${data.bookingId}`,
-    });
-  }
-
-  async processInvoiceEmail(data: {
-    bookingId: string;
-    invoiceNumber?: string;
-    invoiceUrl?: string;
-  }) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: data.bookingId },
-      include: { guest: true, host: true, property: true },
-    });
-    if (!booking) return;
-    await Promise.all([
-      this.sendInvoiceReadyEmail(booking.guest.email, booking.guest.name, booking.bookingRef, booking.property.name, data.invoiceNumber, data.invoiceUrl),
-      this.sendInvoiceReadyEmail(booking.host.email, booking.host.name || 'Host', booking.bookingRef, booking.property.name, data.invoiceNumber, data.invoiceUrl),
-    ]);
-  }
-
-  private async sendInvoiceReadyEmail(
-    to: string,
-    name: string,
-    bookingRef: string,
-    propertyName: string,
-    invoiceNumber?: string,
-    invoiceUrl?: string,
-  ) {
-    await this.send(
-      to,
-      `Your check-in invoice — ${bookingRef} | Nearby Escapes`,
-      this.tpl({
-        name,
-        heading: 'Your booking invoice is ready',
-        body: `<p>Your paid booking at <strong>${propertyName}</strong> is confirmed. Use this invoice when checking in.</p><p>Booking reference: <strong>${bookingRef}</strong>${invoiceNumber ? `<br>Invoice: <strong>${invoiceNumber}</strong>` : ''}</p>`,
-        ctaLabel: 'Open Invoice',
-        ctaUrl: invoiceUrl || `${this.frontendUrl()}/trips/${bookingRef}`,
-      }),
+      { jobId: `receipt-${bookingId}` },
     );
   }
 
@@ -1441,7 +1346,27 @@ export class NotificationsService {
 </body></html>`;
   }
 
-  private async send(to: string, subject: string, html: string) {
+  async sendReceiptEmail(
+    to: string,
+    subject: string,
+    html: string,
+    attachment: { filename: string; content: Buffer; contentType?: string },
+  ) {
+    await this.send(to, subject, html, [
+      {
+        filename: attachment.filename,
+        content: attachment.content,
+        contentType: attachment.contentType || 'application/pdf',
+      },
+    ]);
+  }
+
+  private async send(
+    to: string,
+    subject: string,
+    html: string,
+    attachments?: Array<{ filename: string; content: Buffer; contentType?: string }>,
+  ) {
     if (this.config.get<string>('NODE_ENV') !== 'production') {
       this.logger.debug(`Email skipped in development: ${subject} -> ${to}`);
       return;
@@ -1478,6 +1403,14 @@ export class NotificationsService {
           to: recipient,
           subject,
           html,
+          ...(attachments?.length
+            ? {
+                attachments: attachments.map((item) => ({
+                  filename: item.filename,
+                  content: item.content.toString('base64'),
+                })),
+              }
+            : {}),
         });
 
         if (!error && data?.id) {
@@ -1511,6 +1444,7 @@ export class NotificationsService {
         to: recipient,
         subject,
         html,
+        ...(attachments?.length ? { attachments } : {}),
       });
       this.logger.log(
         `Email successfully sent via SMTP transporter to ${recipient} (messageId: ${info?.messageId})`,

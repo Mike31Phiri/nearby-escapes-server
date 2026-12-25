@@ -6,8 +6,7 @@ jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
 describe('NotificationsService', () => {
   let prisma: any;
   let notificationQueue: any;
-  let invoiceQueue: any;
-  let emailQueue: any;
+  let receiptQueue: any;
   let service: NotificationsService;
   beforeEach(() => {
     prisma = {
@@ -15,9 +14,8 @@ describe('NotificationsService', () => {
       booking: { findUnique: jest.fn() }, packageBooking: { findUnique: jest.fn() },
     };
     notificationQueue = { add: jest.fn() };
-    invoiceQueue = { add: jest.fn() };
-    emailQueue = { add: jest.fn() };
-    service = new NotificationsService({ get: (key: string) => key === 'NODE_ENV' ? 'test' : undefined } as any, prisma, notificationQueue, invoiceQueue, emailQueue);
+    receiptQueue = { add: jest.fn() };
+    service = new NotificationsService({ get: (key: string) => key === 'NODE_ENV' ? 'test' : undefined } as any, prisma, notificationQueue, receiptQueue);
   });
 
   it('routes all enqueue methods to the correct queues', async () => {
@@ -29,15 +27,12 @@ describe('NotificationsService', () => {
     await service.enqueuePaymentFailed('b1');
     await service.enqueueLatePayment('b1');
     await service.enqueueHoldExpired('b1');
-    await service.enqueueInvoiceReadyNotification('b1');
-    await service.enqueuePackageInvoiceGeneration('p1');
-    await service.enqueuePackageInvoiceReadyNotification('p1', 'INV1');
-    await service.enqueuePackageInvoiceEmail({ packageBookingId: 'p1' });
-    await service.enqueueInvoiceGeneration('b1');
-    await service.enqueueInvoiceEmail({ bookingId: 'b1' });
+    await service.enqueueReceiptReadyNotification('b1');
+    await service.enqueuePackageReceiptGeneration('p1');
+    await service.enqueuePackageReceiptReadyNotification('p1');
+    await service.enqueueReceiptGeneration('b1');
     expect(notificationQueue.add).toHaveBeenCalledTimes(10);
-    expect(invoiceQueue.add).toHaveBeenCalledTimes(2);
-    expect(emailQueue.add).toHaveBeenCalledTimes(2);
+    expect(receiptQueue.add).toHaveBeenCalledTimes(2);
   });
 
   it('persists notifications with default action labels and tolerates persistence failures', async () => {
@@ -84,10 +79,8 @@ describe('NotificationsService', () => {
     await service.processPackageLatePayment('p1');
     await service.processPackageHoldExpired('p1');
     await service.processLatePayment('b1');
-    await service.processInvoiceReady('b1');
-    await service.processPackageInvoiceReady('p1');
-    await service.processPackageInvoiceEmail({ packageBookingId: 'p1' });
-    await service.processInvoiceEmail({ bookingId: 'b1' });
+    await service.processReceiptReady('b1');
+    await service.processPackageReceiptReady('p1');
     await service.processBookingPaid('b1');
     await service.processPaymentFailed('b1');
     await service.processHoldExpired('b1');
