@@ -122,3 +122,67 @@ export function escapeHtml(value: unknown): string {
 export function firstName(name?: string | null): string {
   return (name || 'Guest').trim().split(/\s+/)[0] || 'Guest';
 }
+
+function tzParts(date: Date): { day: number; month: number; year: number } {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const get = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value || 0);
+  return { day: get('day'), month: get('month'), year: get('year') };
+}
+
+/** Example: 28 December 2026 */
+export function formatLongDate(value?: Date | string | null): string {
+  const date = toDate(value);
+  if (!date) return '';
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: TIME_ZONE,
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
+}
+
+/** Example: 25 Dec 2026 */
+export function formatDateShort(value?: Date | string | null): string {
+  const date = toDate(value);
+  if (!date) return '';
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: TIME_ZONE,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+/** Example: 28–31 Dec 2026 */
+export function formatStayRange(
+  checkIn?: Date | string | null,
+  checkOut?: Date | string | null,
+): string {
+  const start = toDate(checkIn);
+  const end = toDate(checkOut);
+  if (!start && !end) return '';
+  const monthShort = (month: number) =>
+    new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'short' }).format(
+      new Date(Date.UTC(2026, month - 1, 1)),
+    );
+  if (!start && end) {
+    const p = tzParts(end);
+    return `${p.day} ${monthShort(p.month)} ${p.year}`;
+  }
+  const a = tzParts(start!);
+  if (!end) return `${a.day} ${monthShort(a.month)} ${a.year}`;
+  const b = tzParts(end);
+  if (a.year === b.year && a.month === b.month) {
+    return `${a.day}–${b.day} ${monthShort(a.month)} ${a.year}`;
+  }
+  if (a.year === b.year) {
+    return `${a.day} ${monthShort(a.month)} – ${b.day} ${monthShort(b.month)} ${a.year}`;
+  }
+  return `${a.day} ${monthShort(a.month)} ${a.year} – ${b.day} ${monthShort(b.month)} ${b.year}`;
+}

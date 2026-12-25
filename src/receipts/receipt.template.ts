@@ -1,43 +1,46 @@
 import { ReceiptPayload } from './receipts.types';
 import {
   escapeHtml,
-  firstName,
   formatAmount,
-  formatDateTime,
+  formatDateShort,
+  formatLongDate,
   formatNights,
   formatPaymentMethod,
   formatPaymentStatus,
-  formatShortDate,
+  formatStayRange,
+  toDate,
 } from './receipts.format';
 
 export function renderReceiptEmailHtml(payload: ReceiptPayload): string {
-  const title = `Your receipt for ${escapeHtml(payload.propertyName)} (${escapeHtml(payload.bookingRef)})`;
-  const checkIn = formatShortDate(payload.checkIn) ?? formatShortDate(payload.serviceDate);
-  const checkOut = formatShortDate(payload.checkOut);
-  const datePhrase =
-    checkIn && checkOut
-      ? `${checkIn.day} to ${checkOut.day} ${checkOut.year}`
-      : checkIn
-        ? checkIn.full
-        : '';
-  const preheader = `We received ${formatAmount(payload.amount, payload.currency)} for your stay${datePhrase ? `, ${datePhrase}` : ''}.`;
-
-  const checkInLabel = payload.checkIn ? 'Check-in' : 'Service date';
-  const checkInDay = checkIn ? escapeHtml(checkIn.day) : '&mdash;';
-  const checkInYear = checkIn ? escapeHtml(checkIn.year) : '';
-  const checkOutDay = checkOut ? escapeHtml(checkOut.day) : '&mdash;';
-  const checkOutYear = checkOut ? escapeHtml(checkOut.year) : '';
-  const nightsLabel = formatNights(payload.nights);
-  const nightsCell = nightsLabel ? escapeHtml(nightsLabel) : '&nbsp;';
-  const greeting = `Hi ${escapeHtml(firstName(payload.guestName))}, we’ve received your payment. Here is your receipt.`;
-  const amountText = escapeHtml(formatAmount(payload.amount, payload.currency));
-  const currency = escapeHtml(payload.currency || 'ZMW');
   const company = payload.company;
+  const title = `Your receipt for ${escapeHtml(payload.propertyName)} (${escapeHtml(payload.bookingRef)})`;
 
-  const row = (label: string, value: string, bold = false) =>
-    bold
-      ? `<tr><td>${label}</td><td align="right"><b>${value}</b></td></tr>`
-      : `<tr><td>${label}</td><td align="right">${value}</td></tr>`;
+  const startDate = toDate(payload.checkIn ?? payload.serviceDate);
+  const endDate = toDate(payload.checkOut);
+  let preheaderStay = '';
+  if (startDate && endDate) {
+    const startDay = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Lusaka',
+      day: 'numeric',
+    }).format(startDate);
+    preheaderStay = `, ${startDay} to ${formatLongDate(endDate)}`;
+  } else if (startDate) {
+    preheaderStay = ` on ${formatLongDate(startDate)}`;
+  }
+  const preheader = `We received ${formatAmount(payload.amount, payload.currency)} for your stay${preheaderStay}.`;
+
+  const amountText = escapeHtml(formatAmount(payload.amount, payload.currency));
+  const guests = payload.guests ?? 1;
+  const nightsLabel = formatNights(payload.nights);
+  const guestLine = `${guests} ${guests === 1 ? 'guest' : 'guests'}`;
+  const stayLine = formatStayRange(payload.checkIn ?? payload.serviceDate, payload.checkOut);
+  const statusLine = `<b>${escapeHtml(formatPaymentStatus(payload.payment.status))}</b> by ${escapeHtml(formatPaymentMethod(payload.payment.method).toLowerCase())}`;
+  const rightLines = [
+    `Booking: ${escapeHtml(payload.bookingRef)}`,
+    `Date: ${escapeHtml(formatDateShort(payload.payment.paidAt) || '—')}`,
+    `Destination: ${escapeHtml(payload.propertyName)}`,
+    stayLine ? `Stay: ${escapeHtml(stayLine)}` : '',
+  ].filter(Boolean).join('<br>');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -52,52 +55,23 @@ export function renderReceiptEmailHtml(payload: ReceiptPayload): string {
 <tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#FFFFFF;">
 
-<tr><td style="background:#3F1D6B;padding:28px;color:#FFFFFF;">
-<div style="font:bold 14px Verdana,sans-serif;color:#E5BD52;">Nearby Escapes</div>
-<div style="font:34px Georgia,serif;padding-top:16px;">Receipt</div>
-<div style="font-size:14px;padding-top:4px;color:#E5BD52;"><b>${escapeHtml(payload.receiptNo)}</b></div>
-<div style="font:24px Georgia,serif;padding-top:22px;">${escapeHtml(payload.propertyName)}</div>
-<div style="font-size:14px;line-height:22px;padding-top:8px;color:#E4DAF2;">${greeting}</div>
-</td></tr>
-
-<tr><td style="background:#E5BD52;padding:20px 28px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-<tr>
-<td width="40%" style="font-size:12px;">${checkInLabel}<div style="font:24px Georgia,serif;padding-top:4px;">${checkInDay}</div>${checkInYear}</td>
-<td width="20%" align="center" style="font-size:12px;">${nightsCell}</td>
-<td width="40%" align="right" style="font-size:12px;">Check-out<div style="font:24px Georgia,serif;padding-top:4px;">${checkOutDay}</div>${checkOutYear}</td>
-</tr>
-</table>
-</td></tr>
-
-<tr><td style="padding:24px 28px 8px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:13px;line-height:30px;">
-${row('Booking reference', escapeHtml(payload.bookingRef), true)}
-${row('Payment status', escapeHtml(formatPaymentStatus(payload.payment.status)))}
-${row('Payment date', escapeHtml(formatDateTime(payload.payment.paidAt)))}
-${row('Payment method', escapeHtml(formatPaymentMethod(payload.payment.method)))}
-${row('Transaction ID', escapeHtml(payload.payment.transactionId || '—'))}
-${row('Guest', escapeHtml(payload.guestName))}
-${row('Guests', escapeHtml(String(payload.guests ?? 1)))}
-${row('Email', escapeHtml(payload.guestEmail || '—'))}
-${row('Phone', escapeHtml(payload.guestPhone || '—'))}
-</table>
-</td></tr>
-
-<tr><td style="padding:8px 28px 24px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:2px solid #3F1D6B;">
-<tr><td style="padding-top:16px;font-size:14px;"><b>Amount paid</b></td>
-<td align="right" style="padding-top:16px;font:28px Georgia,serif;">${amountText}</td></tr>
-<tr><td colspan="2" align="right" style="font-size:12px;color:#645873;">${currency}</td></tr>
-</table>
-</td></tr>
-
-<tr><td style="padding:20px 28px 28px;background:#F6F3FA;font-size:12px;line-height:20px;color:#4C405C;">
-Keep your booking reference handy when you arrive. If anything here looks wrong, contact Nearby Escapes before you travel.<br><br>
-<b>${escapeHtml(company.name)}</b><br>
-${escapeHtml(company.address)}<br><a href="mailto:${escapeHtml(company.email)}" style="color:#3F1D6B;">${escapeHtml(company.email)}</a><br>${escapeHtml(company.phone)}<br>TPIN ${escapeHtml(company.tpin)}<br><br>
-This is a payment receipt, not a tax invoice.
-</td></tr>
+<tr><td style="background:#F6F3FA;border-top:8px solid #3F1D6B;padding:24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:12px;line-height:20px;"><tr>
+<td valign="top"><div style="font:bold 14px Verdana,sans-serif;color:#3F1D6B;">Nearby Escapes</div>
+<div style="font:bold 30px Verdana,sans-serif;line-height:36px;padding-top:12px;">Travel Stay</div>
+<div style="font-size:22px;line-height:30px;color:#8A6410;">RECEIPT</div><b>${escapeHtml(payload.receiptNo)}</b></td>
+<td valign="top" align="right"><b>${escapeHtml(company.name.toUpperCase())}</b><br>${escapeHtml(company.address)}<br>${escapeHtml(company.email)}<br>${escapeHtml(company.phone)}<br>TPIN ${escapeHtml(company.tpin)}</td></tr></table></td></tr>
+<tr><td style="padding:24px 24px 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:12px;line-height:20px;border-bottom:2px solid #E5BD52;line-height:22px;"><tr><td valign="top"><b>${escapeHtml(payload.guestName)}</b><br>${escapeHtml(payload.guestEmail || '—')}<br>${escapeHtml(payload.guestPhone || '—')}<br>Guests: ${escapeHtml(String(guests))}</td>
+<td valign="top" align="right" style="color:#3F1D6B;">${rightLines}</td></tr></table></td></tr>
+<tr><td style="padding:0 24px 20px;"><table width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:12px;line-height:18px;text-align:center;">
+<tr><th style="padding:8px 4px;border-bottom:1px solid #3F1D6B;color:#3F1D6B;">Service</th><th style="padding:8px 4px;border-bottom:1px solid #3F1D6B;color:#3F1D6B;">Description</th><th style="padding:8px 4px;border-bottom:1px solid #3F1D6B;color:#3F1D6B;">Rate</th><th style="padding:8px 4px;border-bottom:1px solid #3F1D6B;color:#3F1D6B;">Amount</th></tr>
+<tr><td style="padding:12px 4px;background:#F6F3FA;">Lodging</td><td style="padding:12px 4px;background:#F6F3FA;">${escapeHtml(payload.propertyName)}<br>${escapeHtml([nightsLabel, guestLine].filter(Boolean).join(', '))}</td><td style="padding:12px 4px;background:#F6F3FA;">${amountText} per stay</td><td style="padding:12px 4px;background:#F6F3FA;">${amountText}</td></tr>
+</table></td></tr>
+<tr><td style="padding:0 24px 20px;"><table width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:12px;text-align:center;border-top:2px solid #E5BD52;">
+<tr><th style="padding:8px 4px;border-bottom:1px solid #3F1D6B;color:#3F1D6B;">Subtotal</th><th style="padding:8px 4px;border-bottom:1px solid #3F1D6B;color:#3F1D6B;">Tax</th><th style="padding:8px 4px;border-bottom:1px solid #3F1D6B;color:#3F1D6B;">Total paid</th></tr>
+<tr><td style="padding:12px 4px;background:#F6F3FA;">${amountText}</td><td style="padding:12px 4px;background:#F6F3FA;">Not itemised</td><td style="padding:12px 4px;background:#F6F3FA;"><b style="font-size:18px;color:#3F1D6B;">${amountText}</b></td></tr>
+</table></td></tr>
+<tr><td style="padding:0 24px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:12px;line-height:20px;"><tr><td>${statusLine}<br>Transaction ID: ${escapeHtml(payload.payment.transactionId || '—')}</td></tr></table></td></tr>
+<tr><td style="padding:20px 24px;background:#3F1D6B;color:#FFFFFF;font-size:12px;line-height:20px;">Questions? Email ${escapeHtml(company.email)}<br><span style="color:#E5BD52;">This is a payment receipt, not a tax invoice.</span></td></tr>
 
 </table>
 </td></tr>

@@ -2,13 +2,12 @@ import PDFDocument from 'pdfkit';
 import { ReceiptPayload } from './receipts.types';
 import {
   currencyPrefix,
-  firstName,
   formatAmountNumber,
-  formatDateTime,
+  formatDateShort,
   formatNights,
   formatPaymentMethod,
   formatPaymentStatus,
-  formatShortDate,
+  formatStayRange,
 } from './receipts.format';
 
 const COLORS = {
@@ -16,19 +15,16 @@ const COLORS = {
   card: '#FFFFFF',
   purple: '#3F1D6B',
   gold: '#E5BD52',
-  headerMuted: '#E4DAF2',
+  goldDark: '#8A6410',
+  soft: '#F6F3FA',
   ink: '#241B30',
-  muted: '#645873',
-  footerBg: '#F6F3FA',
-  footerInk: '#4C405C',
+  white: '#FFFFFF',
 };
-
 const PAGE_MARGIN = 24;
 const CARD_X = 40;
-const CARD_PADDING = 24;
-const BODY_FONT = 'Helvetica';
-const BOLD_FONT = 'Helvetica-Bold';
-const SERIF_FONT = 'Times-Roman';
+const PAD = 24;
+const SANS = 'Helvetica';
+const SANS_BOLD = 'Helvetica-Bold';
 
 export function renderReceiptPdf(payload: ReceiptPayload): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -69,144 +65,151 @@ function drawReceipt(doc: any, payload: ReceiptPayload) {
   const pageHeight = doc.page.height as number;
   const cardX = CARD_X;
   const cardW = pageWidth - CARD_X * 2;
-  const innerX = cardX + CARD_PADDING;
-  const innerW = cardW - CARD_PADDING * 2;
+  const innerX = cardX + PAD;
+  const innerW = cardW - PAD * 2;
 
-  const checkIn =
-    formatShortDate(payload.checkIn) ?? formatShortDate(payload.serviceDate);
-  const checkOut = formatShortDate(payload.checkOut);
-  const hasDates = Boolean(checkIn || checkOut);
+  const amountText = `${currencyPrefix(payload.currency)}${formatAmountNumber(payload.amount)}`;
+  const guests = payload.guests ?? 1;
+  const guestLine = `${guests} ${guests === 1 ? 'guest' : 'guests'}`;
+  const nightsLabel = formatNights(payload.nights);
+  const stayRange = formatStayRange(payload.checkIn ?? payload.serviceDate, payload.checkOut);
 
-  const detailRows: Array<{ label: string; value: string; bold?: boolean }> = [
-    { label: 'Booking reference', value: payload.bookingRef, bold: true },
-    { label: 'Payment status', value: formatPaymentStatus(payload.payment.status) },
-    { label: 'Payment date', value: formatDateTime(payload.payment.paidAt) },
-    { label: 'Payment method', value: formatPaymentMethod(payload.payment.method) },
-    { label: 'Transaction ID', value: payload.payment.transactionId || '—' },
-    { label: 'Guest', value: payload.guestName || '—' },
-    { label: 'Guests', value: String(payload.guests ?? 1) },
-    { label: 'Email', value: payload.guestEmail || '—' },
-    { label: 'Phone', value: payload.guestPhone || '—' },
-  ];
-
-  const headerH = 182;
-  const stripH = hasDates ? 62 : 0;
-  const detailsH = 10 + detailRows.length * 22 + 8;
-  const amountH = 74;
-
-  const footerNote =
-    'Keep your booking reference handy when you arrive. If anything here looks wrong, contact Nearby Escapes before you travel.';
-  doc.font(BODY_FONT).fontSize(9);
-  const footerNoteH = doc.heightOfString(footerNote, { width: innerW, lineGap: 3 });
-  const companyLines = [
-    { text: payload.company?.name || '', bold: true },
-    { text: payload.company?.address || '' },
-    { text: payload.company?.email || '' },
-    { text: payload.company?.phone || '' },
-    { text: payload.company?.tpin ? `TPIN ${payload.company.tpin}` : '' },
-  ].filter((line) => Boolean(line.text));
-  const footerH = 18 + footerNoteH + 12 + companyLines.length * 14 + 10 + 14 + 16;
-  const cardH = headerH + stripH + detailsH + amountH + footerH;
+  const headerH = 142;
+  const guestH = 112;
+  const serviceH = 86;
+  const subtotalH = 84;
+  const payH = 50;
+  const footerH = 66;
+  const cardH = headerH + guestH + serviceH + subtotalH + payH + footerH;
 
   doc.rect(0, 0, pageWidth, pageHeight).fill(COLORS.page);
   const cardY = PAGE_MARGIN;
-  doc
-    .rect(cardX, cardY, cardW, Math.min(cardH, pageHeight - PAGE_MARGIN * 2))
-    .fill(COLORS.card);
+  doc.rect(cardX, cardY, cardW, Math.min(cardH, pageHeight - PAGE_MARGIN * 2)).fill(COLORS.card);
   let y = cardY;
 
   // Header
-  doc.rect(cardX, y, cardW, headerH).fill(COLORS.purple);
-  doc.fillColor(COLORS.gold).font(BOLD_FONT).fontSize(11)
-    .text('Nearby Escapes', innerX, y + 22, { width: innerW });
-  doc.fillColor('#FFFFFF').font(SERIF_FONT).fontSize(30)
-    .text('Receipt', innerX, y + 42, { width: innerW });
-  doc.fillColor(COLORS.gold).font(BOLD_FONT).fontSize(11)
-    .text(payload.receiptNo, innerX, y + 82, { width: innerW });
-  doc.font(SERIF_FONT).fontSize(20);
-  const propertyName = truncate(doc, payload.propertyName || 'Nearby Escapes', innerW);
-  doc.fillColor('#FFFFFF').text(propertyName, innerX, y + 110, { width: innerW });
-  const greeting = `Hi ${firstName(payload.guestName)}, we’ve received your payment. Here is your receipt.`;
-  doc.fillColor(COLORS.headerMuted).font(BODY_FONT).fontSize(10)
-    .text(greeting, innerX, y + 144, { width: innerW, lineGap: 2 });
+  doc.rect(cardX, y, cardW, headerH).fill(COLORS.soft);
+  doc.rect(cardX, y, cardW, 8).fill(COLORS.purple);
+  const hy = y + 30;
+  doc.fillColor(COLORS.purple).font(SANS_BOLD).fontSize(11).text('Nearby Escapes', innerX, hy);
+  doc.fillColor(COLORS.ink).font(SANS_BOLD).fontSize(24).text('Travel Stay', innerX, hy + 20);
+  doc.fillColor(COLORS.goldDark).font(SANS).fontSize(16).text('RECEIPT', innerX, hy + 52);
+  doc.fillColor(COLORS.ink).font(SANS_BOLD).fontSize(10).text(payload.receiptNo, innerX, hy + 76);
+  const companyLines = [
+    (payload.company?.name || '').toUpperCase(),
+    payload.company?.address || '',
+    payload.company?.email || '',
+    payload.company?.phone || '',
+    payload.company?.tpin ? `TPIN ${payload.company.tpin}` : '',
+  ].filter(Boolean);
+  let cy = hy;
+  companyLines.forEach((line, index) => {
+    doc.font(index === 0 ? SANS_BOLD : SANS).fontSize(9.5).fillColor(COLORS.ink);
+    doc.text(truncate(doc, line, innerW * 0.45), innerX + innerW * 0.55, cy, {
+      width: innerW * 0.45,
+      align: 'right',
+    });
+    cy += 15;
+  });
   y += headerH;
 
-  // Gold stay strip
-  if (hasDates) {
-    doc.rect(cardX, y, cardW, stripH).fill(COLORS.gold);
-    const colW = innerW * 0.4;
-    const midW = innerW * 0.2;
-    const top = y + 12;
-
-    doc.fillColor(COLORS.ink).font(BODY_FONT).fontSize(8)
-      .text(payload.checkIn ? 'Check-in' : 'Service date', innerX, top, { width: colW });
-    doc.font(SERIF_FONT).fontSize(17)
-      .text(checkIn ? checkIn.day : '—', innerX, top + 12, { width: colW });
-    doc.font(BODY_FONT).fontSize(8)
-      .text(checkIn ? checkIn.year : '', innerX, top + 36, { width: colW });
-
-    const nightsLabel = formatNights(payload.nights);
-    if (nightsLabel) {
-      doc.font(BODY_FONT).fontSize(8)
-        .text(nightsLabel, innerX + colW, top + 16, { width: midW, align: 'center' });
-    }
-
-    const rightX = innerX + colW + midW;
-    doc.font(BODY_FONT).fontSize(8)
-      .text('Check-out', rightX, top, { width: colW, align: 'right' });
-    doc.font(SERIF_FONT).fontSize(17)
-      .text(checkOut ? checkOut.day : '—', rightX, top + 12, { width: colW, align: 'right' });
-    doc.font(BODY_FONT).fontSize(8)
-      .text(checkOut ? checkOut.year : '', rightX, top + 36, { width: colW, align: 'right' });
-    y += stripH;
-  }
-
-  // Details
-  let rowY = y + 18;
-  for (const row of detailRows) {
-    doc.fillColor(COLORS.ink).font(BODY_FONT).fontSize(9.5)
-      .text(row.label, innerX, rowY, { width: innerW * 0.5 });
-    doc.font(row.bold ? BOLD_FONT : BODY_FONT).fontSize(9.5);
-    const value = truncate(doc, row.value, innerW * 0.5);
-    doc.text(value, innerX + innerW * 0.5, rowY, {
-      width: innerW * 0.5,
+  // Guest and booking block
+  const gy = y + 22;
+  doc.fillColor(COLORS.ink).font(SANS_BOLD).fontSize(10)
+    .text(truncate(doc, payload.guestName || '—', innerW * 0.5), innerX, gy);
+  doc.font(SANS).fontSize(9.5);
+  doc.text(truncate(doc, payload.guestEmail || '—', innerW * 0.5), innerX, gy + 18);
+  doc.text(truncate(doc, payload.guestPhone || '—', innerW * 0.5), innerX, gy + 34);
+  doc.text(`Guests: ${guests}`, innerX, gy + 50);
+  const rightLines = [
+    `Booking: ${payload.bookingRef}`,
+    `Date: ${formatDateShort(payload.payment.paidAt) || '—'}`,
+    `Destination: ${payload.propertyName}`,
+    stayRange ? `Stay: ${stayRange}` : '',
+  ].filter(Boolean);
+  let ry = gy;
+  for (const line of rightLines) {
+    doc.font(SANS).fontSize(9.5).fillColor(COLORS.purple);
+    doc.text(truncate(doc, line, innerW * 0.48), innerX + innerW * 0.52, ry, {
+      width: innerW * 0.48,
       align: 'right',
     });
-    rowY += 22;
+    ry += 17;
   }
-  y += detailsH;
+  doc.moveTo(innerX, y + guestH - 12).lineTo(innerX + innerW, y + guestH - 12)
+    .lineWidth(2).strokeColor(COLORS.gold).stroke();
+  y += guestH;
 
-  // Amount block
-  doc.moveTo(innerX, y + 6).lineTo(innerX + innerW, y + 6)
-    .lineWidth(1.5).strokeColor(COLORS.purple).stroke();
-  doc.fillColor(COLORS.ink).font(BOLD_FONT).fontSize(11)
-    .text('Amount paid', innerX, y + 22, { width: innerW * 0.5 });
-  const amountText = `${currencyPrefix(payload.currency)}${formatAmountNumber(payload.amount)}`;
-  doc.fillColor(COLORS.ink).font(SERIF_FONT).fontSize(24)
-    .text(amountText, innerX + innerW * 0.5, y + 16, {
-      width: innerW * 0.5,
-      align: 'right',
-    });
-  doc.fillColor(COLORS.muted).font(BODY_FONT).fontSize(8.5)
-    .text(payload.currency || 'ZMW', innerX + innerW * 0.5, y + 46, {
-      width: innerW * 0.5,
-      align: 'right',
-    });
-  y += amountH;
+  // Service table
+  const cols = [0, 0.2, 0.6, 0.8, 1];
+  const colX = (i: number) => innerX + innerW * cols[i];
+  const colW = (i: number) => innerW * (cols[i + 1] - cols[i]);
+  const serviceHeaders = ['Service', 'Description', 'Rate', 'Amount'];
+  let ty = y + 14;
+  serviceHeaders.forEach((label, i) => {
+    doc.fillColor(COLORS.purple).font(SANS_BOLD).fontSize(9);
+    doc.text(label, colX(i), ty, { width: colW(i), align: i === 0 ? 'left' : 'center' });
+  });
+  doc.moveTo(innerX, ty + 16).lineTo(innerX + innerW, ty + 16)
+    .lineWidth(0.8).strokeColor(COLORS.purple).stroke();
+  const rowY = ty + 24;
+  doc.rect(innerX, rowY - 6, innerW, 40).fill(COLORS.soft);
+  doc.fillColor(COLORS.ink).font(SANS).fontSize(9);
+  doc.text('Lodging', colX(0), rowY, { width: colW(0), align: 'left' });
+  doc.text(truncate(doc, payload.propertyName, colW(1) - 8), colX(1), rowY, {
+    width: colW(1),
+    align: 'center',
+  });
+  doc.text([nightsLabel, guestLine].filter(Boolean).join(', '), colX(1), rowY + 14, {
+    width: colW(1),
+    align: 'center',
+  });
+  doc.text(`${amountText} per stay`, colX(2), rowY, { width: colW(2), align: 'center' });
+  doc.text(amountText, colX(3), rowY, { width: colW(3), align: 'center' });
+  y += serviceH;
 
-  // Footer
-  doc.rect(cardX, y, cardW, footerH).fill(COLORS.footerBg);
-  let fy = y + 18;
-  doc.fillColor(COLORS.footerInk).font(BODY_FONT).fontSize(9);
-  doc.text(footerNote, innerX, fy, { width: innerW, lineGap: 3 });
-  fy += footerNoteH + 12;
-  for (const line of companyLines) {
-    doc.font(line.bold ? BOLD_FONT : BODY_FONT).fontSize(9)
-      .fillColor(COLORS.footerInk);
-    doc.text(truncate(doc, line.text, innerW), innerX, fy, { width: innerW });
-    fy += 14;
-  }
-  fy += 10;
-  doc.font(BODY_FONT).fontSize(8.5).fillColor(COLORS.footerInk)
-    .text('This is a payment receipt, not a tax invoice.', innerX, fy, { width: innerW });
+  // Subtotal table
+  const sy = y + 4;
+  doc.moveTo(innerX, sy).lineTo(innerX + innerW, sy)
+    .lineWidth(2).strokeColor(COLORS.gold).stroke();
+  const thirds = [0, 1 / 3, 2 / 3, 1];
+  const subLabels = ['Subtotal', 'Tax', 'Total paid'];
+  const subValues = [amountText, 'Not itemised', amountText];
+  subLabels.forEach((label, i) => {
+    doc.fillColor(COLORS.purple).font(SANS_BOLD).fontSize(9);
+    doc.text(label, innerX + innerW * thirds[i], sy + 8, {
+      width: innerW * (thirds[i + 1] - thirds[i]),
+      align: 'center',
+    });
+  });
+  doc.moveTo(innerX, sy + 24).lineTo(innerX + innerW, sy + 24)
+    .lineWidth(0.8).strokeColor(COLORS.purple).stroke();
+  doc.rect(innerX, sy + 30, innerW, 36).fill(COLORS.soft);
+  subValues.forEach((value, i) => {
+    doc.fillColor(i === 2 ? COLORS.purple : COLORS.ink)
+      .font(i === 2 ? SANS_BOLD : SANS)
+      .fontSize(i === 2 ? 15 : 9.5);
+    doc.text(value, innerX + innerW * thirds[i], sy + (i === 2 ? 38 : 41), {
+      width: innerW * (thirds[i + 1] - thirds[i]),
+      align: 'center',
+    });
+  });
+  y += subtotalH;
+
+  // Payment line
+  const py = y + 12;
+  const statusLabel = formatPaymentStatus(payload.payment.status);
+  const methodLabel = formatPaymentMethod(payload.payment.method).toLowerCase();
+  doc.fillColor(COLORS.ink).font(SANS_BOLD).fontSize(9.5)
+    .text(statusLabel, innerX, py, { continued: true });
+  doc.font(SANS).text(` by ${methodLabel}`);
+  doc.text(`Transaction ID: ${payload.payment.transactionId || '—'}`, innerX, py + 16);
+  y += payH;
+
+  // Footer bar
+  doc.rect(cardX, y, cardW, footerH).fill(COLORS.purple);
+  doc.fillColor(COLORS.white).font(SANS).fontSize(9.5)
+    .text(`Questions? Email ${payload.company?.email || ''}`, innerX, y + 20, { width: innerW });
+  doc.fillColor(COLORS.gold)
+    .text('This is a payment receipt, not a tax invoice.', innerX, y + 38, { width: innerW });
 }
