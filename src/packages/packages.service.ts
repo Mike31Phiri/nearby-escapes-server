@@ -447,7 +447,7 @@ export class PackagesService {
 
   private async validateInclusions(items: PackageInclusionInputDto[]) {
     const propertyIds = new Set(items.map((item) => item.propertyId));
-    if (propertyIds.size < 2) throw new BadRequestException('A package must include at least two different properties.');
+    if (propertyIds.size < 2) throw new BadRequestException('A package must include at least two different listings.');
     const normalized: Prisma.PackageInclusionCreateWithoutPackageInput[] = [];
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
