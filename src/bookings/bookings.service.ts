@@ -1371,6 +1371,55 @@ export class BookingsService {
     }
   }
 
+  async confirmPaidFromGateway(
+    tx: any,
+    bookingId: string,
+    paidAt: Date,
+  ): Promise<{ count: number }> {
+    return tx.booking.updateMany({
+      where: {
+        id: bookingId,
+        status: 'PENDING',
+        expiresAt: { gt: paidAt },
+      },
+      data: {
+        paymentStatus: 'PAID',
+        status: 'CONFIRMED',
+        expiresAt: null,
+      },
+    });
+  }
+
+  async expireHold(bookingId: string): Promise<boolean> {
+    const now = new Date();
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        stayBooking: true,
+        experienceBooking: true,
+        transportBooking: true,
+      },
+    });
+    if (!booking) return false;
+
+    const expired = await this.prisma.$transaction(async (tx) => {
+      const transition = await tx.booking.updateMany({
+        where: {
+          id: bookingId,
+          status: 'PENDING',
+          expiresAt: { lte: now },
+        },
+        data: { status: 'CANCELLED', expiresAt: null },
+      });
+      if (transition.count !== 1) return false;
+      await this.restoreInventoryForBooking(tx, booking);
+      await this.syncPropertyStatus(tx, booking.propertyId);
+      return true;
+    });
+    if (expired) await this.notifications.enqueueHoldExpired(bookingId);
+    return expired;
+  }
+
   // ─── Scheduled Job: Auto-Expire PENDING Holds ──────────────────────────────────
 
   /**

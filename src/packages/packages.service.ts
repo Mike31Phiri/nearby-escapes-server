@@ -279,8 +279,16 @@ export class PackagesService {
           });
           if (!activeExperience || !slot) throw new ConflictException(`The included experience ${inclusion.title} or its slot is no longer active.`);
           const dayStart = new Date(`${itemDate}T00:00:00.000Z`);
-          const localStart = new Date(`${itemDate}T${slot.startTime}:00.000${LUSAKA_OFFSET}`);
-          await this.availability.checkExperienceCapacity(tx, exp.id, slot.id, dayStart, dto.guests, now, localStart);
+          await this.availability.checkExperienceCapacity(
+            tx,
+            exp.id,
+            slot.id,
+            dayStart,
+            dto.guests,
+            now,
+            (startTime: string) =>
+              new Date(`${itemDate}T${startTime}:00.000${LUSAKA_OFFSET}`),
+          );
           data.experienceBooking = { create: { experienceId: exp.id, experienceSlotId: slot.id, date: dayStart, guests: dto.guests, ratePerGuest: exp.rate } };
         } else {
           const transport = inclusion.transport;

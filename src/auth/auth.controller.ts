@@ -31,7 +31,6 @@ import { OptionalJwtAuthGuard } from './guards/optional-jwt-auth.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { Public } from './decorators/public.decorator';
 import type { User } from '@prisma/client';
-import { Role } from '@prisma/client';
 
 const COOKIE_NAME = 'access_token';
 
@@ -84,11 +83,8 @@ export class AuthController {
     status: 429,
     description: 'Registration rate limit exceeded.',
   })
-  async register(
-    @Body() dto: RegisterDto,
-    @Res({ passthrough: true }) res: any,
-  ) {
-    return this.registerWithRole(dto, 'GUEST' as Role, res);
+  async register(@Body() dto: RegisterDto) {
+    return this.registerWithRole(dto);
   }
 
   @Public()
@@ -186,7 +182,7 @@ export class AuthController {
   @ApiResponse({ status: 403, description: 'Account role does not match this portal.' })
   @ApiResponse({ status: 429, description: 'Login rate limit exceeded.' })
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
-    return this.loginWithRole(dto, 'GUEST' as Role, res);
+    return this.loginWithRole(dto, res);
   }
 
   @Public()
@@ -196,7 +192,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Host portal login' })
   @ApiBody({ type: LoginDto })
   async hostLogin(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
-    return this.loginWithRole(dto, Role.HOST, res);
+    return this.loginWithRole(dto, res);
   }
 
   @Public()
@@ -206,17 +202,16 @@ export class AuthController {
   @ApiOperation({ summary: 'Admin portal login' })
   @ApiBody({ type: LoginDto })
   async adminLogin(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
-    return this.loginWithRole(dto, Role.ADMIN, res);
+    return this.loginWithRole(dto, res);
   }
 
-  private async registerWithRole(dto: RegisterDto, role: Role, res: any) {
-    const { token, user, message } = await this.authService.register(dto, role);
-    this.setCookie(res, token);
-    return { accessToken: token, user, message };
+  private async registerWithRole(dto: RegisterDto) {
+    const { user, message } = await this.authService.register(dto);
+    return { user, message };
   }
 
-  private async loginWithRole(dto: LoginDto, role: Role, res: any) {
-    const { token, user } = await this.authService.login(dto, role);
+  private async loginWithRole(dto: LoginDto, res: any) {
+    const { token, user } = await this.authService.login(dto);
     this.setCookie(res, token);
     return { user, accessToken: token };
   }
