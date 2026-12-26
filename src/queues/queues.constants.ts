@@ -18,3 +18,12 @@ export const PACKAGE_PAYMENT_LATE_JOB = 'package-payment-late';
 export const PACKAGE_RECEIPT_READY_JOB = 'package-receipt-ready';
 export const PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB = 'package-hold-expired-notification';
 export const BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB = 'booking-hold-expired-notification';
+
+// Booking lifecycle notifications. Booking code writes only the booking tables
+// and adds these jobs. The notification worker reads the booking and sends.
+export const BOOKING_CREATED_NOTIFICATION_JOB = 'booking-created-notification';
+export const BOOKING_CONFIRMED_NOTIFICATION_JOB = 'booking-confirmed-notification';
+export const BOOKING_CANCELLED_NOTIFICATION_JOB = 'booking-cancelled-notification';
+export const BOOKING_STATUS_UPDATED_NOTIFICATION_JOB = 'booking-status-updated-notification';
+export const BOOKING_CHECKED_IN_NOTIFICATION_JOB = 'booking-checked-in-notification';
+export const BOOKING_CHECKED_OUT_NOTIFICATION_JOB = 'booking-checked-out-notification';

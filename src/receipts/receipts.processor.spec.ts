@@ -8,6 +8,8 @@ import { ReceiptEventsProcessor } from './receipts.processor';
 import {
   PACKAGE_RECEIPT_GENERATION_JOB,
   RECEIPT_GENERATION_JOB,
+  RECEIPT_READY_NOTIFICATION_JOB,
+  PACKAGE_RECEIPT_READY_JOB,
 } from '../queues/queues.constants';
 
 
@@ -33,7 +35,7 @@ function paidBooking() {
 describe('ReceiptEventsProcessor', () => {
   let prisma: any;
   let receipts: any;
-  let notifications: any;
+  let notificationQueue: any;
   let processor: ReceiptEventsProcessor;
 
   beforeEach(() => {
@@ -46,13 +48,8 @@ describe('ReceiptEventsProcessor', () => {
       buildPackagePayload: jest.fn().mockReturnValue({ receiptNo: 'R2' }),
       sendReceipt: jest.fn().mockResolvedValue(undefined),
     };
-    notifications = {
-      enqueueReceiptReadyNotification: jest.fn().mockResolvedValue(undefined),
-      enqueuePackageReceiptReadyNotification: jest
-        .fn()
-        .mockResolvedValue(undefined),
-    };
-    processor = new ReceiptEventsProcessor(prisma, receipts, notifications);
+    notificationQueue = { add: jest.fn().mockResolvedValue(undefined) };
+    processor = new ReceiptEventsProcessor(prisma, receipts, notificationQueue);
   });
 
   it('generates and sends a receipt for a paid booking', async () => {
@@ -68,8 +65,10 @@ describe('ReceiptEventsProcessor', () => {
     );
     expect(receipts.buildBookingPayload).toHaveBeenCalledTimes(1);
     expect(receipts.sendReceipt).toHaveBeenCalledWith({ receiptNo: 'R1' });
-    expect(notifications.enqueueReceiptReadyNotification).toHaveBeenCalledWith(
-      'b1',
+    expect(notificationQueue.add).toHaveBeenCalledWith(
+      RECEIPT_READY_NOTIFICATION_JOB,
+      { bookingId: 'b1' },
+      expect.objectContaining({ jobId: 'receipt-ready-notification-b1' }),
     );
   });
 
@@ -85,9 +84,7 @@ describe('ReceiptEventsProcessor', () => {
     } as any);
 
     expect(receipts.sendReceipt).not.toHaveBeenCalled();
-    expect(
-      notifications.enqueueReceiptReadyNotification,
-    ).not.toHaveBeenCalled();
+    expect(notificationQueue.add).not.toHaveBeenCalled();
   });
 
   it('skips a booking that does not exist', async () => {
@@ -115,9 +112,11 @@ describe('ReceiptEventsProcessor', () => {
 
     expect(receipts.buildPackagePayload).toHaveBeenCalledTimes(1);
     expect(receipts.sendReceipt).toHaveBeenCalledWith({ receiptNo: 'R2' });
-    expect(
-      notifications.enqueuePackageReceiptReadyNotification,
-    ).toHaveBeenCalledWith('p1');
+    expect(notificationQueue.add).toHaveBeenCalledWith(
+      PACKAGE_RECEIPT_READY_JOB,
+      { packageBookingId: 'p1' },
+      expect.objectContaining({ jobId: 'package-receipt-ready-p1' }),
+    );
   });
 
   it('ignores other job names', async () => {

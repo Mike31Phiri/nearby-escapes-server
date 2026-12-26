@@ -1,13 +1,16 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job } from 'bullmq';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Job, Queue } from 'bullmq';
 import { Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
 import { ReceiptsService } from './receipts.service';
 import {
+  NOTIFICATION_EVENTS_QUEUE,
   PACKAGE_RECEIPT_GENERATION_JOB,
+  PACKAGE_RECEIPT_READY_JOB,
   RECEIPT_EVENTS_QUEUE,
   RECEIPT_GENERATION_JOB,
+  RECEIPT_READY_NOTIFICATION_JOB,
 } from '../queues/queues.constants';
 
 @Processor(RECEIPT_EVENTS_QUEUE)
@@ -17,7 +20,8 @@ export class ReceiptEventsProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly receipts: ReceiptsService,
-    private readonly notifications: NotificationsService,
+    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
+    private readonly notificationQueue: Queue,
   ) {
     super();
   }
@@ -53,7 +57,11 @@ export class ReceiptEventsProcessor extends WorkerHost {
     }
     const payload = this.receipts.buildBookingPayload(booking);
     await this.receipts.sendReceipt(payload);
-    await this.notifications.enqueueReceiptReadyNotification(booking.id);
+    await this.notificationQueue.add(
+      RECEIPT_READY_NOTIFICATION_JOB,
+      { bookingId: booking.id },
+      { jobId: `receipt-ready-notification-${booking.id}` },
+    );
   }
 
   private async processPackageReceipt(packageBookingId: string) {
@@ -69,8 +77,10 @@ export class ReceiptEventsProcessor extends WorkerHost {
     }
     const payload = this.receipts.buildPackagePayload(booking);
     await this.receipts.sendReceipt(payload);
-    await this.notifications.enqueuePackageReceiptReadyNotification(
-      booking.id,
+    await this.notificationQueue.add(
+      PACKAGE_RECEIPT_READY_JOB,
+      { packageBookingId: booking.id },
+      { jobId: `package-receipt-ready-${booking.id}` },
     );
   }
 }

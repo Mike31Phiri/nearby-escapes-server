@@ -4,11 +4,13 @@ jest.mock('@nestjs/bullmq', () => ({
 
 import { BookingsService } from './bookings.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { BOOKING_CHECKED_IN_NOTIFICATION_JOB } from '../queues/queues.constants';
 
 describe('BookingsService - 2-Step Check-In Handshake', () => {
   let service: BookingsService;
   let prisma: any;
-  let notifications: any;
+  let notificationQueue: any;
+  let receiptQueue: any;
 
   beforeEach(() => {
     prisma = {
@@ -47,13 +49,12 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
         stayInventory: { updateMany: jest.fn() },
       }),
     );
-    notifications = {
-      sendBookingStatusUpdate: jest.fn(),
-    };
+    notificationQueue = { add: jest.fn().mockResolvedValue(undefined) };
+    receiptQueue = { add: jest.fn().mockResolvedValue(undefined) };
     service = new BookingsService(
       prisma as PrismaService,
-      notifications as any,
-      { add: jest.fn() } as any,
+      notificationQueue as any,
+      receiptQueue as any,
     );
   });
 
@@ -91,14 +92,10 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
 
     expect(result.checkInPending).toBe(true);
     expect(result.message).toContain('Waiting for guest confirmation');
-    expect(prisma.notification.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          userId: 'guest_1',
-          type: 'CHECKED_IN',
-          actionUrl: '/bookings/b_123/confirm-check-in',
-        }),
-      }),
+    expect(notificationQueue.add).toHaveBeenCalledWith(
+      BOOKING_CHECKED_IN_NOTIFICATION_JOB,
+      { bookingId: 'b_123' },
+      expect.objectContaining({ jobId: 'booking-checked-in-b_123' }),
     );
   });
 });

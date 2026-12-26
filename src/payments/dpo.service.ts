@@ -7,14 +7,26 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
 import { CreateTokenDto } from './dto/create-token.dto';
 import { PaymentStatus, Prisma } from '@prisma/client';
 import axios from 'axios';
 import type { User } from '@prisma/client';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
-import { PAYMENT_EVENTS_QUEUE, PAYMENT_CALLBACK_JOB } from '../queues/queues.constants';
+import {
+  NOTIFICATION_EVENTS_QUEUE,
+  PACKAGE_PAYMENT_FAILED_JOB,
+  PACKAGE_PAYMENT_LATE_JOB,
+  PACKAGE_PAYMENT_SUCCEEDED_JOB,
+  PACKAGE_RECEIPT_GENERATION_JOB,
+  PAYMENT_CALLBACK_JOB,
+  PAYMENT_EVENTS_QUEUE,
+  PAYMENT_FAILED_JOB,
+  PAYMENT_LATE_JOB,
+  PAYMENT_SUCCEEDED_JOB,
+  RECEIPT_EVENTS_QUEUE,
+  RECEIPT_GENERATION_JOB,
+} from '../queues/queues.constants';
 import { BookingsService } from '../bookings/bookings.service';
 import { PackagesService } from '../packages/packages.service';
 
@@ -28,10 +40,12 @@ export class DpoService {
   constructor(
     private config: ConfigService,
     private prisma: PrismaService,
-    private notifications: NotificationsService,
     private bookings: BookingsService,
     private packages: PackagesService,
     @InjectQueue(PAYMENT_EVENTS_QUEUE) private paymentQueue: Queue,
+    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
+    private notificationQueue: Queue,
+    @InjectQueue(RECEIPT_EVENTS_QUEUE) private receiptQueue: Queue,
   ) {
     this.dpoApiUrl = 'https://secure.directpay.online/directtrade/TPG';
     this.companyToken = config.get<string>('DPO_COMPANY_TOKEN') || '';
@@ -324,15 +338,31 @@ export class DpoService {
     });
 
     if (transition === 'paid') {
-      await this.notifications.enqueueBookingPaid(payment.bookingId);
-      await this.notifications.enqueueReceiptGeneration(payment.bookingId);
+      await this.notificationQueue.add(
+        PAYMENT_SUCCEEDED_JOB,
+        { bookingId: payment.bookingId },
+        { jobId: `paid-notification-${payment.bookingId}` },
+      );
+      await this.receiptQueue.add(
+        RECEIPT_GENERATION_JOB,
+        { bookingId: payment.bookingId },
+        { jobId: `receipt-${payment.bookingId}` },
+      );
     } else if (transition === 'late-paid') {
       this.logger.error(
         `Successful payment ${transToken} arrived after booking ${payment.bookingId} was no longer pending; it needs refund/reconciliation.`,
       );
-      await this.notifications.enqueueLatePayment(payment.bookingId);
+      await this.notificationQueue.add(
+        PAYMENT_LATE_JOB,
+        { bookingId: payment.bookingId },
+        { jobId: `late-payment-${payment.bookingId}` },
+      );
     } else if (transition === 'failed') {
-      await this.notifications.enqueuePaymentFailed(payment.bookingId);
+      await this.notificationQueue.add(
+        PAYMENT_FAILED_JOB,
+        { bookingId: payment.bookingId },
+        { jobId: `failed-notification-${payment.bookingId}` },
+      );
     }
 
     this.logger.log(
@@ -384,13 +414,29 @@ export class DpoService {
     });
 
     if (transition === 'paid') {
-      await this.notifications.enqueuePackageBookingPaid(packagePayment.packageBookingId);
-      await this.notifications.enqueuePackageReceiptGeneration(packagePayment.packageBookingId);
+      await this.notificationQueue.add(
+        PACKAGE_PAYMENT_SUCCEEDED_JOB,
+        { packageBookingId: packagePayment.packageBookingId },
+        { jobId: `package-paid-notification-${packagePayment.packageBookingId}` },
+      );
+      await this.receiptQueue.add(
+        PACKAGE_RECEIPT_GENERATION_JOB,
+        { packageBookingId: packagePayment.packageBookingId },
+        { jobId: `package-receipt-${packagePayment.packageBookingId}` },
+      );
     } else if (transition === 'late-paid') {
       this.logger.error(`Successful payment ${transToken} arrived after package booking ${packagePayment.packageBooking.bookingRef} expired.`);
-      await this.notifications.enqueuePackageLatePayment(packagePayment.packageBookingId);
+      await this.notificationQueue.add(
+        PACKAGE_PAYMENT_LATE_JOB,
+        { packageBookingId: packagePayment.packageBookingId },
+        { jobId: `package-late-payment-${packagePayment.packageBookingId}` },
+      );
     } else if (transition === 'failed') {
-      await this.notifications.enqueuePackagePaymentFailed(packagePayment.packageBookingId);
+      await this.notificationQueue.add(
+        PACKAGE_PAYMENT_FAILED_JOB,
+        { packageBookingId: packagePayment.packageBookingId },
+        { jobId: `package-failed-notification-${packagePayment.packageBookingId}` },
+      );
     }
   }
 

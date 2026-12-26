@@ -11,6 +11,8 @@ jest.mock('axios', () => ({ __esModule: true, default: { post: jest.fn() } }));
 describe('DpoService', () => {
   let prisma: any;
   let queue: any;
+  let notificationQueue: any;
+  let receiptQueue: any;
   let service: DpoService;
   const user = { id: 'u1', email: 'u@example.com', role: 'CUSTOMER' } as any;
   beforeEach(() => {
@@ -20,7 +22,17 @@ describe('DpoService', () => {
       packagePayment: { findFirst: jest.fn() },
     };
     queue = { add: jest.fn().mockResolvedValue({}) };
-    service = new DpoService({ get: jest.fn().mockReturnValue('') } as any, prisma, {} as any, { expireHold: jest.fn() } as any, { expireHold: jest.fn() } as any, queue);
+    notificationQueue = { add: jest.fn().mockResolvedValue({}) };
+    receiptQueue = { add: jest.fn().mockResolvedValue({}) };
+    service = new DpoService(
+      { get: jest.fn().mockReturnValue('') } as any,
+      prisma,
+      { expireHold: jest.fn() } as any,
+      { expireHold: jest.fn() } as any,
+      queue,
+      notificationQueue,
+      receiptQueue,
+    );
     jest.clearAllMocks();
   });
 

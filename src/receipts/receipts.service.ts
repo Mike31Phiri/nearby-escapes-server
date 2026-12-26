@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { NotificationsService } from '../notifications/notifications.service';
+import { MailService } from '../mail/mail.service';
 import {
   GeneratedReceipt,
   RECEIPT_COMPANY,
@@ -65,7 +65,7 @@ interface ReceiptPackageBookingSource {
 export class ReceiptsService {
   private readonly logger = new Logger(ReceiptsService.name);
 
-  constructor(private readonly notifications: NotificationsService) {}
+  constructor(private readonly mail: MailService) {}
 
   company(): ReceiptCompany {
     return RECEIPT_COMPANY;
@@ -194,7 +194,7 @@ export class ReceiptsService {
       );
       return receipt;
     }
-    await this.notifications.sendReceiptEmail(
+    await this.mail.sendReceiptEmail(
       payload.guestEmail,
       `Your receipt for ${payload.propertyName} (${payload.bookingRef})`,
       receipt.html,

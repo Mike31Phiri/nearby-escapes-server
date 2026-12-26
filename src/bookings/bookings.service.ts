@@ -8,7 +8,20 @@ import {
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import {
+  BOOKING_CANCELLED_NOTIFICATION_JOB,
+  BOOKING_CHECKED_IN_NOTIFICATION_JOB,
+  BOOKING_CHECKED_OUT_NOTIFICATION_JOB,
+  BOOKING_CONFIRMED_NOTIFICATION_JOB,
+  BOOKING_CREATED_NOTIFICATION_JOB,
+  BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
+  BOOKING_STATUS_UPDATED_NOTIFICATION_JOB,
+  NOTIFICATION_EVENTS_QUEUE,
+  RECEIPT_EVENTS_QUEUE,
+  RECEIPT_GENERATION_JOB,
+} from '../queues/queues.constants';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import {
   GuestBookingsGroupedDto,
@@ -29,10 +42,39 @@ const BOOKING_REFERENCE_LOCK_KEY = 94721531;
 export class BookingsService {
   constructor(
     private prisma: PrismaService,
-    private notifications: NotificationsService,
+    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
+    private readonly notificationQueue: Queue,
+    @InjectQueue(RECEIPT_EVENTS_QUEUE)
+    private readonly receiptQueue: Queue,
   ) {}
 
   private readonly logger = new Logger(BookingsService.name);
+
+  private async enqueueNotification(
+    jobName: string,
+    data: Record<string, unknown>,
+    jobId: string,
+  ) {
+    try {
+      await this.notificationQueue.add(jobName, data, { jobId });
+    } catch (err: any) {
+      this.logger.warn(`Could not queue ${jobName} (${jobId}): ${err.message}`);
+    }
+  }
+
+  private async enqueueReceipt(bookingId: string) {
+    try {
+      await this.receiptQueue.add(
+        RECEIPT_GENERATION_JOB,
+        { bookingId },
+        { jobId: `receipt-${bookingId}` },
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `Could not queue receipt for booking ${bookingId}: ${err.message}`,
+      );
+    }
+  }
 
   private dateInTimeZone(date: Date, timeZone = 'Africa/Lusaka'): string {
     const parts = Object.fromEntries(
@@ -603,59 +645,13 @@ export class BookingsService {
       });
     });
 
-    const listingName = property.name;
-    const checkInStr = dto.checkIn
-      ? new Date(dto.checkIn).toLocaleDateString('en-ZM', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        })
-      : 'TBD';
-    const checkOutStr = dto.checkOut
-      ? new Date(dto.checkOut).toLocaleDateString('en-ZM', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        })
-      : 'TBD';
-
-    if (isSimulated) {
-      await this.notifications
-        .onBookingConfirmed({
-          guestUserId: guestUserId!,
-          guestEmail: guestUser.email,
-          guestName: guestUser.name || 'Guest',
-          hostUserId: property.hostId,
-          hostEmail: property.host.email,
-          hostName: property.host.name || 'Host',
-          bookingRef: booking.bookingRef,
-          listingId: property.id,
-          listingName,
-          checkIn: checkInStr,
-          checkOut: checkOutStr,
-          guests: dto.guests,
-          amountZMW: unitPrice * dto.guests,
-        })
-        .catch(() => null);
-    } else {
-      await this.notifications
-        .onBookingCreated({
-          guestUserId: guestUserId!,
-          guestEmail: guestUser.email,
-          guestName: guestUser.name || 'Guest',
-          hostUserId: property.hostId,
-          hostEmail: property.host.email,
-          hostName: property.host.name || 'Host',
-          bookingRef: booking.bookingRef,
-          listingId: property.id,
-          listingName,
-          checkIn: checkInStr,
-          checkOut: checkOutStr,
-          guests: dto.guests,
-          amountZMW: unitPrice * dto.guests,
-        })
-        .catch(() => null);
-    }
+    await this.enqueueNotification(
+      isSimulated
+        ? BOOKING_CONFIRMED_NOTIFICATION_JOB
+        : BOOKING_CREATED_NOTIFICATION_JOB,
+      { bookingId: booking.id },
+      `${isSimulated ? 'booking-confirmed' : 'booking-created'}-notification-${booking.id}`,
+    );
 
     return formatBooking(booking);
   }
@@ -988,25 +984,11 @@ export class BookingsService {
       `Booking ${booking.bookingRef} cancelled by ${cancelledBy} (userId=${userId}). Reason: ${trimmedReason || 'none'}. Refund: ${refundAmountNgwee} Ngwee. Penalty: ${penaltyFeeNgwee} Ngwee.`,
     );
 
-    const [guestForCancel, hostForCancel] = await Promise.all([
-      this.prisma.user.findUnique({ where: { id: booking.guestId } }),
-      this.prisma.user.findUnique({ where: { id: booking.hostId } }),
-    ]);
-    const cancelListingName = updated.property?.name || booking.bookingRef;
-
-    await this.notifications.onBookingCancelled({
-      guestUserId: booking.guestId,
-      guestEmail: guestForCancel?.email ?? booking.customerEmail ?? '',
-      guestName: guestForCancel?.name || 'Guest',
-      hostUserId: booking.hostId,
-      hostEmail: hostForCancel?.email ?? '',
-      hostName: hostForCancel?.name || 'Host',
-      bookingRef: booking.bookingRef,
-      listingId: booking.propertyId,
-      listingName: cancelListingName,
-      refundAmountNgwee,
-      cancelledBy,
-    });
+    await this.enqueueNotification(
+      BOOKING_CANCELLED_NOTIFICATION_JOB,
+      { bookingId: booking.id, cancelledBy },
+      `booking-cancelled-notification-${booking.id}`,
+    );
 
     return {
       bookingId: booking.id,
@@ -1056,14 +1038,10 @@ export class BookingsService {
       },
     });
 
-    const guest = await this.prisma.user.findUnique({
-      where: { id: booking.guestId },
-    });
-    await this.notifications.sendBookingStatusUpdate(
-      guest!.email,
-      guest!.name,
-      booking.bookingRef,
-      status,
+    await this.enqueueNotification(
+      BOOKING_STATUS_UPDATED_NOTIFICATION_JOB,
+      { bookingId: booking.id, status },
+      `booking-status-updated-${booking.id}-${status}`,
     );
 
     return formatBooking(updated);
@@ -1118,19 +1096,11 @@ export class BookingsService {
       );
     }
 
-    // Step 1: Notify Guest to confirm check-in
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.guestId,
-          type: 'CHECKED_IN',
-          title: 'Check-in Confirmation Requested',
-          description: `Host for ${booking.property.name} requested check-in for booking ${booking.bookingRef}. Please confirm your check-in. If not confirmed, it will auto-confirm in 24 hours.`,
-          actionUrl: `/bookings/${booking.id}/confirm-check-in`,
-          actionLabel: 'Confirm Check-In',
-        },
-      })
-      .catch(() => null);
+    await this.enqueueNotification(
+      BOOKING_CHECKED_IN_NOTIFICATION_JOB,
+      { bookingId: booking.id },
+      `booking-checked-in-${booking.id}`,
+    );
 
     return {
       message:
@@ -1211,26 +1181,12 @@ export class BookingsService {
       return upd;
     });
 
-    // Notify Guest
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.guestId,
-          type: 'CHECKED_OUT',
-          title: 'Check-out Completed',
-          description: `Thank you for staying at ${booking.property.name}. Your checkout has been completed.`,
-        },
-      })
-      .catch(() => null);
-
-    // Generate and email the payment receipt to the guest
-    await this.notifications
-      .enqueueReceiptGeneration(updated.id)
-      .catch((err: Error) =>
-        this.logger.error(
-          `Receipt dispatch failed after checkout: ${err.message}`,
-        ),
-      );
+    await this.enqueueNotification(
+      BOOKING_CHECKED_OUT_NOTIFICATION_JOB,
+      { bookingId: booking.id },
+      `booking-checked-out-${booking.id}`,
+    );
+    await this.enqueueReceipt(updated.id);
 
     return {
       message:
@@ -1416,7 +1372,13 @@ export class BookingsService {
       await this.syncPropertyStatus(tx, booking.propertyId);
       return true;
     });
-    if (expired) await this.notifications.enqueueHoldExpired(bookingId);
+    if (expired) {
+      await this.enqueueNotification(
+        BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
+        { bookingId },
+        `hold-expired-notification-${bookingId}`,
+      );
+    }
     return expired;
   }
 

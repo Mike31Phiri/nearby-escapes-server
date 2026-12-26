@@ -9,8 +9,12 @@ import { Cron } from '@nestjs/schedule';
 import { PackageInclusionType, Prisma } from '@prisma/client';
 import { Queue } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
-import { BOOKING_EVENTS_QUEUE, PACKAGE_HOLD_EXPIRED_JOB } from '../queues/queues.constants';
+import {
+  BOOKING_EVENTS_QUEUE,
+  NOTIFICATION_EVENTS_QUEUE,
+  PACKAGE_HOLD_EXPIRED_JOB,
+  PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
+} from '../queues/queues.constants';
 import { BookPackageDto, CreatePackageDto, PackageInclusionInputDto, UpdatePackageDto } from './dto/packages.dto';
 import { BookingAvailabilityService } from '../bookings/booking-availability.service';
 
@@ -23,8 +27,9 @@ const LUSAKA_OFFSET = '+02:00';
 export class PackagesService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly notifications: NotificationsService,
     @InjectQueue(BOOKING_EVENTS_QUEUE) private readonly bookingQueue: Queue,
+    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
+    private readonly notificationQueue: Queue,
     private readonly availability: BookingAvailabilityService = new BookingAvailabilityService(),
   ) {}
 
@@ -421,7 +426,13 @@ export class PackagesService {
       });
       return true;
     });
-    if (expired) await this.notifications.enqueuePackageHoldExpired(packageBookingId);
+    if (expired) {
+      await this.notificationQueue.add(
+        PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
+        { packageBookingId },
+        { jobId: `package-hold-expired-notification-${packageBookingId}` },
+      );
+    }
     return expired;
   }
 

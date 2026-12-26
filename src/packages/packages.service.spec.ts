@@ -1,13 +1,14 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { PackagesService } from './packages.service';
+import { PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB } from '../queues/queues.constants';
 
 jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
 jest.mock('../notifications/notifications.service', () => ({ NotificationsService: class {} }));
 
 describe('PackagesService', () => {
   let prisma: any;
-  let notifications: any;
-  let queue: any;
+  let bookingQueue: any;
+  let notificationQueue: any;
   let service: PackagesService;
   const pkg = { id: 'p1', slug: 'trip', title: 'Trip', description: '', overview: '', imageUrl: null, pricePerGuest: 1000, currency: 'ZMW', status: 'DRAFT', publishedAt: null, inclusions: [], deletedAt: null };
   beforeEach(() => {
@@ -19,9 +20,9 @@ describe('PackagesService', () => {
       transport: { findFirst: jest.fn().mockResolvedValue({ id: 't1' }) },
       $transaction: jest.fn((fn: any) => fn(prisma)),
     };
-    notifications = { enqueuePackageHoldExpired: jest.fn() };
-    queue = { add: jest.fn() };
-    service = new PackagesService(prisma, notifications, queue);
+    bookingQueue = { add: jest.fn() };
+    notificationQueue = { add: jest.fn().mockResolvedValue(undefined) };
+    service = new PackagesService(prisma, bookingQueue, notificationQueue);
   });
 
   it('lists published packages and maps their public fields', async () => {
@@ -98,7 +99,11 @@ describe('PackagesService', () => {
     prisma.transportInventory = { update: jest.fn() };
     prisma.packageBooking.findMany.mockResolvedValue([{ id: 'b2' }]);
     await expect(service.expireHold('b1')).resolves.toBe(true);
-    expect(notifications.enqueuePackageHoldExpired).toHaveBeenCalledWith('b1');
+    expect(notificationQueue.add).toHaveBeenCalledWith(
+      PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
+      { packageBookingId: 'b1' },
+      expect.objectContaining({ jobId: 'package-hold-expired-notification-b1' }),
+    );
     await service.expireOverdueHolds();
   });
 
