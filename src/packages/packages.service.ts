@@ -10,7 +10,7 @@ import { PackageInclusionType, Prisma } from '@prisma/client';
 import { Queue } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  BOOKING_EVENTS_QUEUE,
+  PACKAGE_EVENTS_QUEUE,
   NOTIFICATION_EVENTS_QUEUE,
   PACKAGE_HOLD_EXPIRED_JOB,
   PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
@@ -27,7 +27,7 @@ const LUSAKA_OFFSET = '+02:00';
 export class PackagesService {
   constructor(
     private readonly prisma: PrismaService,
-    @InjectQueue(BOOKING_EVENTS_QUEUE) private readonly bookingQueue: Queue,
+    @InjectQueue(PACKAGE_EVENTS_QUEUE) private readonly packageQueue: Queue,
     @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
     private readonly notificationQueue: Queue,
     private readonly availability: BookingAvailabilityService = new BookingAvailabilityService(),
@@ -328,7 +328,7 @@ export class PackagesService {
       });
     });
 
-    await this.bookingQueue.add(
+    await this.packageQueue.add(
       PACKAGE_HOLD_EXPIRED_JOB,
       { packageBookingId: booking.id },
       { jobId: `package-hold-expiry-${booking.id}`, delay: Math.max(0, expiresAt.getTime() - Date.now()) },

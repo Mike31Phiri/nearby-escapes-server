@@ -80,15 +80,6 @@ export class NotificationsController {
   }
 
   /**
-   * PATCH /api/notifications/read-all — legacy alias
-   */
-  @Patch('read-all')
-  @ApiOperation({ summary: 'Mark all notifications as read (PATCH alias)' })
-  async markAllReadPatch(@CurrentUser() user: User) {
-    return this.notifService.markAllAsRead(user.id);
-  }
-
-  /**
    * DELETE /api/notifications/:id
    * Soft-delete / dismiss a notification
    */

@@ -185,26 +185,6 @@ export class AuthController {
     return this.loginWithRole(dto, res);
   }
 
-  @Public()
-  @Post('host/login')
-  @Throttle({ default: { limit: 10, ttl: 60000 } })
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Host portal login' })
-  @ApiBody({ type: LoginDto })
-  async hostLogin(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
-    return this.loginWithRole(dto, res);
-  }
-
-  @Public()
-  @Post('admin/login')
-  @Throttle({ default: { limit: 10, ttl: 60000 } })
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Admin portal login' })
-  @ApiBody({ type: LoginDto })
-  async adminLogin(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
-    return this.loginWithRole(dto, res);
-  }
-
   private async registerWithRole(dto: RegisterDto) {
     const { user, message } = await this.authService.register(dto);
     return { user, message };

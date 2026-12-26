@@ -59,16 +59,6 @@ export class BookingsController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('my-trips')
-  @ApiOperation({ summary: 'Alias for grouped user bookings (upcoming, active, recents)' })
-  @ApiResponse({ status: 200, type: GuestBookingsGroupedDto })
-  myTrips(
-    @CurrentUser() user: User,
-  ): Promise<GuestBookingsGroupedDto> {
-    return this.bookingsService.getGuestBookingsGrouped(user.id);
-  }
-
-  @UseGuards(JwtAuthGuard)
   @Get()
   @ApiOperation({ summary: "User's bookings with optional category filtering (upcoming, active, recent, all)" })
   @ApiResponse({ status: 200, type: [GuestBookingItemDto] })

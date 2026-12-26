@@ -86,7 +86,7 @@ export function propertyImageFileFilter(
 }
 
 @ApiTags('Listings')
-@Controller(['listings', 'properties'])
+@Controller('listings')
 export class PropertiesController {
   constructor(
     private readonly propertiesService: PropertiesService,
@@ -104,15 +104,6 @@ export class PropertiesController {
   ) {
     const host = await this.getPropertyActor(user);
     return this.propertiesService.createUnifiedListing(host.id, dto);
-  }
-
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('HOST', 'ADMIN')
-  @Post('unified')
-  @ApiOperation({ summary: 'Alias for creating a complete listing with type-specific details' })
-  @ApiBearerAuth('access-token')
-  createUnifiedAlias(@CurrentUser() user: User, @Body() dto: CreateUnifiedListingDto) {
-    return this.propertiesService.createUnifiedListing(user.id, dto);
   }
 
   @Public()
@@ -667,7 +658,7 @@ export class PropertiesController {
 
   // ── LISTING POLICIES ────────────────────────────────────────────────────────
   // Policies are scoped to unit types: stays, experiences, transport.
-  // Policies are returned automatically on GET /properties/:id via fullInclude.
+  // Policies are returned automatically on GET /listings/:id via fullInclude.
 
   // ─ STAYS policies ─
 

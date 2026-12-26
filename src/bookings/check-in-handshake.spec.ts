@@ -6,7 +6,7 @@ import { BookingsService } from './bookings.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { BOOKING_CHECKED_IN_NOTIFICATION_JOB } from '../queues/queues.constants';
 
-describe('BookingsService - 2-Step Check-In Handshake', () => {
+describe('BookingsService - Check-In', () => {
   let service: BookingsService;
   let prisma: any;
   let notificationQueue: any;
@@ -90,8 +90,12 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
 
     const result = await service.checkIn('b_123', 'host_1');
 
-    expect(result.checkInPending).toBe(true);
-    expect(result.message).toContain('Waiting for guest confirmation');
+    expect(result.status).toBe('CHECKED_IN');
+    expect(result.message).toContain('Check-in completed');
+    expect(prisma.booking.update).toHaveBeenCalledWith({
+      where: { id: 'b_123' },
+      data: { status: 'CHECKED_IN' },
+    });
     expect(notificationQueue.add).toHaveBeenCalledWith(
       BOOKING_CHECKED_IN_NOTIFICATION_JOB,
       { bookingId: 'b_123' },

@@ -1,9 +1,12 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
-import { BOOKING_EVENTS_QUEUE, PACKAGE_HOLD_EXPIRED_JOB } from '../queues/queues.constants';
+import {
+  PACKAGE_EVENTS_QUEUE,
+  PACKAGE_HOLD_EXPIRED_JOB,
+} from '../queues/queues.constants';
 import { PackagesService } from './packages.service';
 
-@Processor(BOOKING_EVENTS_QUEUE)
+@Processor(PACKAGE_EVENTS_QUEUE)
 export class PackageHoldProcessor extends WorkerHost {
   constructor(private readonly packages: PackagesService) {
     super();

@@ -3,8 +3,8 @@ import { BullModule } from '@nestjs/bullmq';
 import { PrismaModule } from '../prisma/prisma.module';
 import { QueuesModule } from '../queues/queues.module';
 import {
-  BOOKING_EVENTS_QUEUE,
   NOTIFICATION_EVENTS_QUEUE,
+  PACKAGE_EVENTS_QUEUE,
 } from '../queues/queues.constants';
 import { PackagesController } from './packages.controller';
 import { PackageHoldProcessor } from './package-hold.processor';
@@ -16,7 +16,7 @@ import { BookingAvailabilityModule } from '../bookings/booking-availability.modu
     PrismaModule,
     QueuesModule,
     BookingAvailabilityModule,
-    BullModule.registerQueue({ name: BOOKING_EVENTS_QUEUE }),
+    BullModule.registerQueue({ name: PACKAGE_EVENTS_QUEUE }),
     BullModule.registerQueue({ name: NOTIFICATION_EVENTS_QUEUE }),
   ],
   controllers: [PackagesController],

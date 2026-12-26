@@ -1,0 +1,228 @@
+# Endpoints
+
+All routes use the `/api` prefix. Access values: Public, Guest (JWT), Host, Admin.
+
+On booking routes, `:id` accepts the booking id or the booking reference.
+
+## Health
+
+| Method | Path | Access |
+| --- | --- | --- |
+| GET | `/health` | Public |
+
+## Auth
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/auth/register` | Public | Create a guest account. |
+| POST | `/auth/verify-email` | Public | Verification compatibility route. |
+| POST | `/auth/resend-verification` | Public | Verification compatibility route. |
+| POST | `/auth/login` | Public | Login for every role. |
+| POST | `/auth/logout` | Public | Clear the session. |
+| GET | `/auth/me` | Guest | Current session user. |
+| POST | `/auth/forgot-password` | Public | Send a reset link. |
+| POST | `/auth/reset-password` | Public | Set a new password. |
+| POST | `/auth/host/register` | Public | Retired. Returns 410. |
+
+## Users
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/users` | Admin | Search users. |
+| POST | `/users` | Admin | Create a user. |
+| GET | `/users/profile` | Guest | Current profile. |
+| PATCH | `/users/profile` | Guest | Update own profile. |
+| POST | `/users/profile/avatar` | Guest | Upload avatar. |
+| GET | `/users/:id` | Public | Public profile. |
+| PATCH | `/users/:id` | Admin | Update a user. |
+| DELETE | `/users/:id` | Admin | Soft-delete a user. |
+
+## Listings
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/listings` | Public | Search listings. |
+| POST | `/listings` | Host, Admin | Create a listing with its type units. |
+| GET | `/listings/discover` | Public | Filter by tags and activities. |
+| GET | `/listings/tags/available` | Public | List filter tags. |
+| GET | `/listings/sample-images` | Public | Sample image URLs. |
+| GET | `/listings/:id` | Public | Listing detail. |
+| GET | `/listings/host/:hostId` | Public | Active listings for a host. |
+| GET | `/listings/my-properties` | Host, Admin | Owned listings. |
+| GET | `/listings/drafts` | Host, Admin | Owned drafts. |
+| GET | `/listings/drafts/:id` | Host, Admin | One draft. |
+| POST | `/listings/draft` | Host, Admin | Save a new draft. |
+| PATCH | `/listings/:id/draft` | Host, Admin | Update a draft. |
+| PUT | `/listings/:id` | Host, Admin | Update listing master data. |
+| PATCH | `/listings/:id/status` | Host, Admin | Change listing status. |
+| PATCH | `/listings/:id/inventory` | Host, Admin | Adjust inventory. |
+| PATCH | `/listings/:id/pricing` | Host, Admin | Update pricing. |
+| PUT | `/listings/:id/wizard/step/:step` | Host, Admin | Save a wizard step. |
+| POST | `/listings/:id/publish` | Host, Admin | Publish a draft. |
+| DELETE | `/listings/:id` | Host, Admin | Soft-delete a listing. |
+| GET | `/listings/:id/tags` | Public | Property tags. |
+| GET | `/listings/:id/recommendations` | Public | Property recommendations. |
+| GET | `/listings/units/:unitType/:unitId/tags` | Public | Unit tags. |
+| GET | `/listings/units/:unitType/:unitId/recommendations` | Public | Unit recommendations. |
+| POST | `/listings/:id/tags` | Host, Admin | Add a tag. |
+| PUT | `/listings/:id/tags` | Host, Admin | Replace tags. |
+| DELETE | `/listings/tags/:tagId` | Host, Admin | Delete a tag. |
+| POST | `/listings/:id/recommendations` | Host, Admin | Add a recommendation. |
+| PUT | `/listings/:id/recommendations` | Host, Admin | Replace recommendations. |
+| DELETE | `/listings/recommendations/:recId` | Host, Admin | Delete a recommendation. |
+| PUT | `/listings/units/:unitType/:unitId/tags` | Host, Admin | Replace unit tags. |
+| PUT | `/listings/units/:unitType/:unitId/recommendations` | Host, Admin | Replace unit recommendations. |
+
+### Listing units
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/listings/:id/stays` | Public | List stay units. |
+| POST | `/listings/:id/stays` | Host, Admin | Add a stay unit. |
+| PATCH | `/listings/:id/stays/:stayId` | Host, Admin | Update a stay unit. |
+| DELETE | `/listings/:id/stays/:stayId` | Host, Admin | Remove a stay unit. |
+| GET | `/listings/:id/experiences` | Public | List experience units. |
+| POST | `/listings/:id/experiences` | Host, Admin | Add an experience unit. |
+| PATCH | `/listings/:id/experiences/:experienceId` | Host, Admin | Update an experience unit. |
+| DELETE | `/listings/:id/experiences/:experienceId` | Host, Admin | Remove an experience unit. |
+| GET | `/listings/:id/transport` | Public | List transport routes. |
+| POST | `/listings/:id/transport` | Host, Admin | Add a transport route. |
+| PATCH | `/listings/:id/transport/:transportId` | Host, Admin | Update a transport route. |
+| DELETE | `/listings/:id/transport/:transportId` | Host, Admin | Remove a transport route. |
+
+### Listing media, amenities, rules and policies
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/listings/:id/images` | Host, Admin | Upload images. |
+| DELETE | `/listings/:id/images` | Host, Admin | Remove an image. |
+| POST | `/listings/:id/amenities` | Host, Admin | Add an amenity. |
+| DELETE | `/listings/:id/amenities/:amenityId` | Host, Admin | Remove an amenity. |
+| POST | `/listings/:id/rules` | Host, Admin | Add a rule. |
+| DELETE | `/listings/:id/rules/:ruleId` | Host, Admin | Remove a rule. |
+| GET | `/listings/:id/policies` | Public | Property policies. |
+| PUT | `/listings/:id/policies` | Host, Admin | Replace property policies. |
+| GET | `/listings/:id/stays/:stayId/policies` | Public | Stay policies. |
+| POST | `/listings/:id/stays/:stayId/policies` | Host, Admin | Add a stay policy. |
+| PUT | `/listings/:id/stays/:stayId/policies` | Host, Admin | Replace stay policies. |
+| GET | `/listings/:id/experiences/:experienceId/policies` | Public | Experience policies. |
+| POST | `/listings/:id/experiences/:experienceId/policies` | Host, Admin | Add an experience policy. |
+| PUT | `/listings/:id/experiences/:experienceId/policies` | Host, Admin | Replace experience policies. |
+| GET | `/listings/:id/transport/:transportId/policies` | Public | Transport policies. |
+| POST | `/listings/:id/transport/:transportId/policies` | Host, Admin | Add a transport policy. |
+| PUT | `/listings/:id/transport/:transportId/policies` | Host, Admin | Replace transport policies. |
+| PATCH | `/listings/policies/:policyId` | Host, Admin | Update one policy. |
+| DELETE | `/listings/policies/:policyId` | Host, Admin | Delete one policy. |
+
+## Bookings
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/bookings` | Public | Create a booking. |
+| GET | `/bookings` | Guest | List own bookings. Use `?as=host` for host bookings. |
+| GET | `/bookings/grouped` | Guest | Bookings grouped by state. |
+| GET | `/bookings/:id` | Guest, Host, Admin | Booking detail. |
+| GET | `/bookings/:id/receipt` | Guest, Host, Admin | Paid booking receipt data. |
+| POST | `/bookings/:id/cancel` | Guest, Host, Admin | Cancel, refund and reopen inventory. |
+| POST | `/bookings/:id/release` | Guest | Release a pending hold. |
+| POST | `/bookings/:id/check-in` | Host, Admin | Complete check-in. |
+| POST | `/bookings/:id/check-out` | Host, Admin | Complete check-out and reopen inventory. |
+| PATCH | `/bookings/:id/status` | Host | Confirm a pending booking. |
+
+## Packages
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/packages` | Public | List published packages. |
+| GET | `/packages/:idOrSlug` | Public | Package detail. |
+| POST | `/packages/:idOrSlug/book` | Public | Book the full package. |
+| GET | `/packages/bookings/:bookingRef` | Guest, Host, Admin | Package booking detail. |
+| POST | `/packages/bookings/:bookingRef/release` | Guest | Release a package hold. |
+| POST | `/packages` | Admin | Create a package. |
+| PATCH | `/packages/:id` | Admin | Edit a draft package. |
+| POST | `/packages/:id/publish` | Admin | Publish a package. |
+| POST | `/packages/:id/unpublish` | Admin | Unpublish a package. |
+| DELETE | `/packages/:id` | Admin | Archive a package. |
+
+## Payments
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/payments/dpo/initiate` | Guest | Create the DPO payment token. |
+| POST | `/payments/dpo/verify` | Guest | Verify a payment token. |
+| POST | `/payments/dpo/webhook` | Public | DPO server callback. |
+
+## Reviews
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/reviews/property/:propertyId` | Public | Reviews for a listing. |
+| POST | `/reviews` | Guest | Write a review after a completed stay. |
+| GET | `/reviews/user` | Guest | Own reviews. |
+
+## Notifications
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/notifications` | Guest | Paginated notifications. |
+| GET | `/notifications/unread-count` | Guest | Unread badge count. |
+| PATCH | `/notifications/:id/read` | Guest | Mark one as read. |
+| POST | `/notifications/read-all` | Guest | Mark all as read. |
+| DELETE | `/notifications/:id` | Guest | Dismiss one. |
+
+## Saved
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/saved` | Guest | Paginated saved listings. |
+| POST | `/saved/toggle` | Guest | Save or unsave a listing. |
+| DELETE | `/saved/:listingId` | Guest | Remove a saved listing. |
+
+## Uploads
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/uploads/avatar` | Guest | Upload an avatar. |
+| POST | `/uploads/stay/:stayId/images` | Host, Admin | Upload stay images. |
+| DELETE | `/uploads/stay/:stayId/images` | Host, Admin | Delete stay images. |
+| POST | `/uploads/experience/:experienceId/images` | Host, Admin | Upload experience images. |
+| DELETE | `/uploads/experience/:experienceId/images` | Host, Admin | Delete experience images. |
+| POST | `/uploads/transport/:transportId/images` | Host, Admin | Upload transport images. |
+| DELETE | `/uploads/transport/:transportId/images` | Host, Admin | Delete transport images. |
+| DELETE | `/uploads/:key` | Guest | Delete an uploaded file. |
+
+## Other
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/home` | Public | Guest home data. |
+| GET | `/admin` | Admin | Admin home data. |
+| GET | `/partner` | Host | Partner home data. |
+| POST | `/disputes` | Guest | Open a dispute. |
+| GET | `/disputes/my` | Guest | Own disputes. |
+| POST | `/host-applications` | Guest | Apply to become a host. |
+| GET | `/host-applications/me` | Guest | Own application. |
+| GET | `/host-applications` | Admin | List applications. |
+| GET | `/host-applications/:id` | Guest, Admin | One application. |
+| PATCH | `/host-applications/:id` | Guest | Update an application. |
+| DELETE | `/host-applications/:id` | Guest | Withdraw an application. |
+| GET | `/host-applications/:id/documents/:index` | Admin | Download a document. |
+| PATCH | `/host-applications/:id/review` | Admin | Review an application. |
+| GET | `/policies` | Public | List policies. |
+| GET | `/policies/:slug` | Public | One policy. |
+
+## Removed aliases
+
+| Old route | Canonical route |
+| --- | --- |
+| `/properties/*` | `/listings/*` |
+| `POST /listings/unified` | `POST /listings` |
+| `GET /bookings/my-trips` | `GET /bookings/grouped` |
+| `GET /users/me` | `GET /users/profile` |
+| `PATCH /notifications/read-all` | `POST /notifications/read-all` |
+| `GET /payments/dpo/verify/:token` | `POST /payments/dpo/verify` |
+| `GET /reviews/listing/:id` | `GET /reviews/property/:id` |
+| `/wishlist/*` | `/saved/*` |
+| `POST /auth/host/login` | `POST /auth/login` |
+| `POST /auth/admin/login` | `POST /auth/login` |
+| `POST /bookings/:id/confirm-check-in` | `POST /bookings/:id/check-in` |

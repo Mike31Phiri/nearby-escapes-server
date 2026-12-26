@@ -348,11 +348,11 @@ export class NotificationsService {
     await this.push(
       booking.guestId,
       'CHECKED_IN',
-      'Check-in Confirmation Requested',
-      `Host for ${booking.property.name} requested check-in for booking ${booking.bookingRef}. Please confirm your check-in. If not confirmed, it will auto-confirm in 24 hours.`,
+      `Check-in completed — ${booking.bookingRef}`,
+      `Your check-in for ${booking.property.name} is complete.`,
       {
-        actionUrl: `/bookings/${booking.id}/confirm-check-in`,
-        actionLabel: 'Confirm Check-In',
+        actionUrl: `/trips/${booking.bookingRef}`,
+        actionLabel: 'View Booking',
         metadata: { bookingRef: booking.bookingRef },
       },
     );

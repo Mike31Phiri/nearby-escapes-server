@@ -1,5 +1,5 @@
 export const PAYMENT_EVENTS_QUEUE = 'payment-events';
-export const BOOKING_EVENTS_QUEUE = 'booking-events';
+export const PACKAGE_EVENTS_QUEUE = 'package-events';
 export const NOTIFICATION_EVENTS_QUEUE = 'notification-events';
 export const RECEIPT_EVENTS_QUEUE = 'receipt-events';
 
@@ -10,7 +10,6 @@ export const PAYMENT_LATE_JOB = 'payment-late';
 export const RECEIPT_GENERATION_JOB = 'generate-receipt';
 export const PACKAGE_RECEIPT_GENERATION_JOB = 'generate-package-receipt';
 export const RECEIPT_READY_NOTIFICATION_JOB = 'receipt-ready-notification';
-export const BOOKING_HOLD_EXPIRED_JOB = 'booking-hold-expired';
 export const PACKAGE_HOLD_EXPIRED_JOB = 'package-hold-expired';
 export const PACKAGE_PAYMENT_SUCCEEDED_JOB = 'package-payment-succeeded';
 export const PACKAGE_PAYMENT_FAILED_JOB = 'package-payment-failed';

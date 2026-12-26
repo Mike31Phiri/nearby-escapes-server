@@ -1096,6 +1096,20 @@ export class BookingsService {
       );
     }
 
+    const checkedInAt = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      if (booking.stayBooking) {
+        await tx.stayBooking.updateMany({
+          where: { bookingId: booking.id, checkedInAt: null },
+          data: { checkedInAt },
+        });
+      }
+      await tx.booking.update({
+        where: { id: booking.id },
+        data: { status: 'CHECKED_IN' },
+      });
+    });
+
     await this.enqueueNotification(
       BOOKING_CHECKED_IN_NOTIFICATION_JOB,
       { bookingId: booking.id },
@@ -1103,12 +1117,11 @@ export class BookingsService {
     );
 
     return {
-      message:
-        'Check-in initiated. Waiting for guest confirmation. Auto-confirm scheduled in 24 hours.',
+      message: 'Check-in completed successfully.',
       bookingId: booking.id,
       bookingRef: booking.bookingRef,
-      checkInPending: true,
-      autoConfirmHours: 24,
+      status: 'CHECKED_IN',
+      checkedInAt,
     };
   }
 
@@ -1443,6 +1456,11 @@ export class BookingsService {
 
         if (claimed) {
           processed.push(booking.bookingRef);
+          await this.enqueueNotification(
+            BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
+            { bookingId: booking.id },
+            `hold-expired-notification-${booking.id}`,
+          );
         }
       } catch (err: any) {
         this.logger.error(
