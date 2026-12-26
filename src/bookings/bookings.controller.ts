@@ -136,15 +136,6 @@ export class BookingsController {
     return this.bookingsService.checkIn(id, user.id, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
-  @Post(':id/confirm-check-in')
-  @Version(['1', VERSION_NEUTRAL])
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Guest confirms physical arrival and completes check-in' })
-  confirmCheckIn(@CurrentUser() user: User, @Param('id') id: string) {
-    return this.bookingsService.confirmCheckIn(id, user.id);
-  }
-
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/check-out')

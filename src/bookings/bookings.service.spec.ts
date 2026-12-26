@@ -170,9 +170,8 @@ describe('BookingsService', () => {
     await expect(service.handleExpiredHolds()).resolves.toBeUndefined();
   });
 
-  it('checks missing booking during host check-in and guest confirmation', async () => {
+  it('checks missing booking during host check-in', async () => {
     prisma.booking.findFirst.mockResolvedValue(null);
     await expect(service.checkIn('b1', 'h1', {} as any)).rejects.toBeInstanceOf(NotFoundException);
-    await expect(service.confirmCheckIn('b1', 'u1')).rejects.toBeInstanceOf(NotFoundException);
   });
 });

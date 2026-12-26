@@ -603,7 +603,6 @@ export class BookingsService {
       });
     });
 
-
     const listingName = property.name;
     const checkInStr = dto.checkIn
       ? new Date(dto.checkIn).toLocaleDateString('en-ZM', {
@@ -685,7 +684,6 @@ export class BookingsService {
       await this.restoreInventoryForBooking(tx, booking);
       await this.syncPropertyStatus(tx, booking.propertyId);
     });
-
 
     return { success: true, message: 'Hold released successfully' };
   }
@@ -1144,156 +1142,6 @@ export class BookingsService {
     };
   }
 
-  async confirmCheckIn(
-    idOrBookingRef: string,
-    userId?: string,
-    isAutoConfirm: boolean = false,
-  ) {
-    const booking = await this.prisma.booking.findFirst({
-      where: {
-        OR: [{ id: idOrBookingRef }, { bookingRef: idOrBookingRef }],
-      },
-      include: {
-        property: true,
-        stayBooking: true,
-        experienceBooking: true,
-        transportBooking: true,
-        payout: true,
-      },
-    });
-    if (!booking) throw new NotFoundException('Booking not found');
-
-    if (userId) {
-      const user = await this.prisma.user.findUnique({ where: { id: userId } });
-      if (
-        booking.guestId !== userId &&
-        user?.role !== 'ADMIN' &&
-        user?.role !== 'SUPER_ADMIN'
-      ) {
-        throw new ForbiddenException(
-          'Only the guest of this booking can confirm check-in',
-        );
-      }
-    }
-
-    if (booking.stayBooking?.checkedInAt || booking.status === 'CHECKED_IN') {
-      return {
-        message: 'This booking has already been checked in',
-        booking: formatBooking(booking),
-      };
-    }
-
-    // Step 2: Trigger release of funds to host:
-    // 15% platform commission, 85% host net payout
-    const commission = Math.round(booking.amount * 0.15);
-    const netAmount = booking.amount - commission;
-
-    const checkedInBooking = await this.prisma.$transaction(async (tx) => {
-      if (booking.stayBooking) {
-        const checkIn = await tx.stayBooking.updateMany({
-          where: { bookingId: booking.id, checkedInAt: null },
-          data: { checkedInAt: new Date() },
-        });
-        if (checkIn.count !== 1) {
-          throw new ConflictException('This booking has already been checked in.');
-        }
-
-        const inventory = await tx.stayInventory.updateMany({
-          where: {
-            id: booking.stayBooking.stayInventoryId,
-            available: { gt: 0 },
-          },
-          data: { booked: { increment: 1 }, available: { decrement: 1 } },
-        });
-        if (inventory.count !== 1) {
-          throw new ConflictException('No physical stay inventory is available.');
-        }
-      }
-
-      return tx.booking.update({
-        where: { id: booking.id },
-        data: { status: 'CHECKED_IN' },
-        include: {
-          property: true,
-          stayBooking: true,
-          experienceBooking: true,
-          transportBooking: true,
-          guest: true,
-          payout: true,
-        },
-      });
-    });
-
-    let payout = booking.payout;
-    if (!payout) {
-      payout = await this.prisma.payout.create({
-        data: {
-          hostId: booking.hostId,
-          bookingId: booking.id,
-          amount: booking.amount,
-          commission,
-          netAmount,
-          status: 'PROCESSING',
-          method: 'BANK_TRANSFER',
-          bookingRefs: [booking.bookingRef],
-          processedAt: new Date(),
-        },
-      });
-    }
-
-    const updated =
-      (await this.prisma.booking.findUnique({
-        where: { id: booking.id },
-        include: {
-          property: true,
-          stayBooking: true,
-          experienceBooking: true,
-          transportBooking: true,
-          guest: true,
-          payout: true,
-        },
-      })) || checkedInBooking;
-
-    // Notify Host about payout release
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.hostId,
-          type: 'PAYOUT',
-          title: 'Payout Released',
-          description: `Check-in confirmed for booking ${booking.bookingRef}${isAutoConfirm ? ' (24h auto-confirm)' : ''}. Funds of ZMW ${(netAmount / 100).toFixed(2)} have been released.`,
-        },
-      })
-      .catch(() => null);
-
-    // Notify Guest about check-in completion
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.guestId,
-          type: 'CHECKED_IN',
-          title: 'Check-in Complete',
-          description: `You are confirmed checked in to ${booking.property.name}. Enjoy your stay!`,
-        },
-      })
-      .catch(() => null);
-
-    return {
-      message: isAutoConfirm
-        ? 'Check-in auto-confirmed after 24 hours. Payout released to host.'
-        : 'Check-in confirmed successfully. Payout has been released to host.',
-      booking: formatBooking(updated),
-      payout: {
-        id: payout.id,
-        amount: payout.amount,
-        commission: payout.commission,
-        netAmount: payout.netAmount,
-        status: payout.status.toLowerCase(),
-        method: payout.method,
-      },
-    };
-  }
-
   // ─── Host Check-Out & Inventory Reopening ───────────────────────────────────
 
   async checkOut(idOrBookingRef: string, userId: string) {
@@ -1383,7 +1231,6 @@ export class BookingsService {
           `Receipt dispatch failed after checkout: ${err.message}`,
         ),
       );
-
 
     return {
       message:
