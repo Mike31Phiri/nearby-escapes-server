@@ -14,16 +14,16 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { BookingsService } from './bookings.service';
-import { CreateBookingDto, CancelBookingDto } from './dto/create-booking.dto';
+import { CreateBookingDto } from './dto/create-booking.dto';
 import {
   GuestBookingsGroupedDto,
   GuestBookingItemDto,
   GetGuestBookingsQueryDto,
 } from './dto/guest-bookings.dto';
 import {
-  HostCancelReservationDto,
-  HostCancelReservationResponseDto,
-} from './dto/host-cancel.dto';
+  CancelBookingDto,
+  CancelBookingResponseDto,
+} from './dto/cancel-booking.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -101,16 +101,16 @@ export class BookingsController {
   @UseGuards(JwtAuthGuard)
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: '4.1 Cancel reservation by booking ID and reopen inventory' })
-  @ApiResponse({ status: 200, type: HostCancelReservationResponseDto })
-  async cancel(
+  @ApiOperation({
+    summary:
+      'Cancel a booking and reopen inventory. The guest, the host, or an admin can call it; the actor is taken from the token and written to the logs.',
+  })
+  @ApiResponse({ status: 200, type: CancelBookingResponseDto })
+  cancel(
     @CurrentUser() user: User,
     @Param('id') id: string,
-    @Body() dto?: HostCancelReservationDto & CancelBookingDto,
+    @Body() dto?: CancelBookingDto,
   ) {
-    if (dto?.cancelledBy === 'host' || user.role === 'HOST') {
-      return this.bookingsService.hostCancel(id, user.id, dto?.reason);
-    }
     return this.bookingsService.cancel(id, user.id, dto?.reason);
   }
 

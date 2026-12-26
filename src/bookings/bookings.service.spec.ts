@@ -25,7 +25,7 @@ describe('BookingsService', () => {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 'inv1' }]),
       $transaction: jest.fn(async (fn: any) => fn(prisma)),
     };
-    const notifications = { sendBookingStatusUpdate: jest.fn(), onBookingCreated: jest.fn().mockResolvedValue(undefined), onBookingConfirmed: jest.fn().mockResolvedValue(undefined), onBookingCancelled: jest.fn().mockResolvedValue(undefined), enqueueHoldExpired: jest.fn().mockResolvedValue(undefined) };
+    const notifications = { sendBookingStatusUpdate: jest.fn(), onBookingCreated: jest.fn().mockResolvedValue(undefined), onBookingConfirmed: jest.fn().mockResolvedValue(undefined), onBookingCancelled: jest.fn().mockResolvedValue(undefined), enqueueHoldExpired: jest.fn().mockResolvedValue(undefined), enqueueReceiptGeneration: jest.fn().mockResolvedValue(undefined) };
     service = new BookingsService(prisma, notifications as any, { add: jest.fn().mockResolvedValue(undefined) } as any);
   });
 
@@ -78,19 +78,20 @@ describe('BookingsService', () => {
     await expect(service.findOne('b1', 'u1', 'CUSTOMER')).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.getReceipt('b1', 'u1', 'CUSTOMER')).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.cancel('b1', 'u1')).rejects.toBeInstanceOf(NotFoundException);
-    await expect(service.hostCancel('b1', 'h1')).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.checkOut('b1', 'h1')).rejects.toBeInstanceOf(NotFoundException);
     prisma.booking.findUnique.mockResolvedValue(null);
     await expect(service.updateStatus('b1', 'h1', 'CONFIRMED' as any)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('cancels an owned booking, releases a pending hold, and updates booking status', async () => {
-    const base = { id: 'b1', bookingRef: 'R1', propertyId: 'p1', guestId: 'u1', hostId: 'h1', amount: 5000, currency: 'ZMW', status: 'PENDING', paymentStatus: 'UNPAID', property: { id: 'p1', name: 'Cabin', type: 'STAY', location: 'Town', hostId: 'h1' }, createdAt: new Date() };
+    const base = { id: 'b1', bookingRef: 'R1', propertyId: 'p1', guestId: 'u1', hostId: 'h1', amount: 5000, currency: 'ZMW', status: 'PENDING', paymentStatus: 'UNPAID', property: { id: 'p1', name: 'Cabin', location: 'Town', hostId: 'h1' }, createdAt: new Date() };
     prisma.property.findUnique.mockResolvedValue(null);
     prisma.booking.findFirst.mockResolvedValue(base);
     prisma.booking.update.mockResolvedValue({ ...base, status: 'CANCELLED', property: base.property });
     prisma.user.findUnique.mockResolvedValue({ id: 'u1', email: 'guest@example.com', name: 'Guest', role: 'CUSTOMER' });
-    await expect(service.cancel('R1', 'u1')).resolves.toMatchObject({ status: 'cancelled', refundEligible: true, refundAmount: 2500 });
+    await expect(service.cancel('R1', 'u1', 'change of plans')).resolves.toMatchObject({ status: 'cancelled', cancelledBy: 'guest', refundEligible: true, refundAmount: 2500 });
+    expect(prisma.booking.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ specialRequests: 'Cancelled by guest: change of plans' }) }));
+    expect(service['notifications'].onBookingCancelled).toHaveBeenCalledWith(expect.objectContaining({ cancelledBy: 'guest', refundAmountNgwee: 2500 }));
 
     prisma.booking.findUnique.mockResolvedValue({ ...base, status: 'PENDING' });
     await expect(service.releaseHold('b1', 'u1')).resolves.toMatchObject({ success: true });
@@ -100,19 +101,43 @@ describe('BookingsService', () => {
     await expect(service.updateStatus('b1', 'h1', 'CONFIRMED' as any)).resolves.toMatchObject({ status: 'confirmed' });
   });
 
-  it('allows the host to cancel and check out an eligible stay booking', async () => {
-    const base = { id: 'b2', bookingRef: 'R2', propertyId: 'p1', guestId: 'u1', hostId: 'h1', amount: 5000, currency: 'ZMW', status: 'CHECKED_IN', property: { id: 'p1', name: 'Cabin', type: 'STAY', location: 'Town', hostId: 'h1' }, stayBooking: { bookingId: 'b2', checkedInAt: new Date(), stayInventoryId: 'i1', units: 1 }, createdAt: new Date() };
+  it('lets the host cancel with a full refund and a penalty inside 48 hours', async () => {
+    const checkIn = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const base = { id: 'b2', bookingRef: 'R2', propertyId: 'p1', guestId: 'u1', hostId: 'h1', amount: 5000, currency: 'ZMW', status: 'CONFIRMED', paymentStatus: 'PAID', property: { id: 'p1', name: 'Cabin', location: 'Town', hostId: 'h1' }, stayBooking: { bookingId: 'b2', stayInventoryId: 'i1', checkIn, units: 1 }, createdAt: new Date() };
     prisma.property.findUnique.mockResolvedValue(null);
     prisma.booking.findFirst.mockResolvedValue(base);
     prisma.user.findUnique.mockResolvedValue({ id: 'h1', role: 'HOST', name: 'Host' });
+    prisma.stayBooking.findUnique.mockResolvedValue(null);
     prisma.booking.update.mockResolvedValue({ ...base, status: 'CANCELLED' });
     prisma.notification.create.mockRejectedValue(new Error('notification unavailable'));
-    await expect(service.hostCancel('R2', 'h1', 'maintenance')).resolves.toMatchObject({ status: 'cancelled', inventoryReopened: true });
+    await expect(service.cancel('R2', 'h1', 'maintenance')).resolves.toMatchObject({ status: 'cancelled', cancelledBy: 'host', inventoryReopened: true, refundAmountNgwee: 5000, penaltyFeeNgwee: 500 });
+    expect(service['notifications'].onBookingCancelled).toHaveBeenCalledWith(expect.objectContaining({ cancelledBy: 'host', refundAmountNgwee: 5000 }));
 
-    prisma.booking.findFirst.mockResolvedValue(base);
+    prisma.booking.findFirst.mockResolvedValue({ ...base, status: 'CHECKED_IN', stayBooking: { ...base.stayBooking, checkedInAt: new Date() } });
     prisma.booking.update.mockResolvedValue({ ...base, status: 'COMPLETED' });
     prisma.stayBooking.findUnique.mockResolvedValue(null);
     await expect(service.checkOut('R2', 'h1')).resolves.toMatchObject({ message: expect.stringContaining('Check-out completed successfully') });
+  });
+
+  it('lets an admin cancel with a full refund and no penalty, and blocks other users', async () => {
+    const base = { id: 'b1', bookingRef: 'R1', propertyId: 'p1', guestId: 'u1', hostId: 'h1', amount: 5000, currency: 'ZMW', status: 'CONFIRMED', paymentStatus: 'PAID', property: { id: 'p1', name: 'Cabin', location: 'Town', hostId: 'h1' }, createdAt: new Date() };
+    prisma.booking.findFirst.mockResolvedValue(base);
+    prisma.booking.update.mockResolvedValue({ ...base, status: 'CANCELLED' });
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => {
+      if (where.id === 'admin1') return { id: 'admin1', role: 'ADMIN', name: 'Admin' };
+      if (where.id === 'u1') return { id: 'u1', email: 'guest@example.com', name: 'Guest', role: 'CUSTOMER' };
+      return { id: 'h1', email: 'host@example.com', name: 'Host', role: 'HOST' };
+    });
+    await expect(service.cancel('R1', 'admin1')).resolves.toMatchObject({ status: 'cancelled', cancelledBy: 'admin', refundAmountNgwee: 5000, penaltyFeeNgwee: 0 });
+    expect(prisma.booking.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paymentStatus: 'REFUNDED', refundAmount: 5000 }) }));
+
+    prisma.user.findUnique.mockResolvedValue({ id: 'u9', role: 'CUSTOMER' });
+    await expect(service.cancel('R1', 'u9')).rejects.toBeInstanceOf(ForbiddenException);
+
+    prisma.booking.findFirst.mockResolvedValue({ ...base, status: 'COMPLETED' });
+    await expect(service.cancel('R1', 'u1')).rejects.toBeInstanceOf(BadRequestException);
+    prisma.booking.findFirst.mockResolvedValue({ ...base, status: 'CANCELLED' });
+    await expect(service.cancel('R1', 'u1')).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('reads empty booking lists and filters guest list requests', async () => {

@@ -1,4 +1,4 @@
-﻿import { IsString, IsOptional, IsInt, Min, IsDateString, IsIn, IsBoolean } from 'class-validator';
+import { IsString, IsOptional, IsInt, Min, IsDateString, IsIn, IsBoolean } from 'class-validator';
 
 export class CreateBookingDto {
   @IsOptional()
@@ -72,10 +72,4 @@ export class CreateBookingDto {
   @IsOptional()
   @IsString()
   paymentMethod?: string;
-}
-
-export class CancelBookingDto {
-  @IsOptional()
-  @IsString()
-  reason?: string;
 }

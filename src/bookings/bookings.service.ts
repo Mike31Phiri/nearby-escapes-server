@@ -15,7 +15,7 @@ import {
   GetGuestBookingsQueryDto,
 } from './dto/guest-bookings.dto';
 import { GuestBookingItemDto } from './dto/guest-bookings.dto';
-import { HostCancelReservationResponseDto } from './dto/host-cancel.dto';
+import { CancelBookingResponseDto } from './dto/cancel-booking.dto';
 import { BookingStatus, PropertyStatus } from '@prisma/client';
 import {
   formatBooking,
@@ -857,7 +857,13 @@ export class BookingsService {
     return bookings.map((booking) => formatBooking(booking));
   }
 
-  async cancel(idOrBookingRef: string, userId: string, reason?: string) {
+  // ─── Cancel Booking (guest, host, or admin) ────────────────────────────────
+
+  async cancel(
+    idOrBookingRef: string,
+    userId: string,
+    reason?: string,
+  ): Promise<CancelBookingResponseDto> {
     const booking = await this.prisma.booking.findFirst({
       where: {
         OR: [{ id: idOrBookingRef }, { bookingRef: idOrBookingRef }],
@@ -871,35 +877,84 @@ export class BookingsService {
       },
     });
     if (!booking) throw new NotFoundException('Booking not found');
-    if (booking.guestId !== userId && booking.hostId !== userId) {
-      throw new ForbiddenException();
+
+    // The actor comes from the signed-in user, never from the request body.
+    const actorUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+    const isAdmin =
+      actorUser?.role === 'ADMIN' || actorUser?.role === 'SUPER_ADMIN';
+    const cancelledBy: 'guest' | 'host' | 'admin' | null =
+      booking.guestId === userId
+        ? 'guest'
+        : booking.hostId === userId || booking.property?.hostId === userId
+          ? 'host'
+          : isAdmin
+            ? 'admin'
+            : null;
+    if (!cancelledBy) {
+      throw new ForbiddenException(
+        'Only the guest, the host, or an admin can cancel this booking',
+      );
     }
-    if (booking.status === 'CANCELLED')
+
+    if (booking.status === 'CANCELLED') {
       throw new BadRequestException('Booking already cancelled');
-    if (booking.status === 'COMPLETED')
+    }
+    if (booking.status === 'COMPLETED') {
       throw new BadRequestException('Cannot cancel completed booking');
+    }
 
-    // Calculate refund based on cancellation policy
-    const policy = 'MODERATE';
-    let refundAmount = 0;
-    const checkInTime = booking.stayBooking?.checkIn
-      ? new Date(booking.stayBooking.checkIn).getTime()
-      : 0;
-    const daysUntilCheckIn = checkInTime
-      ? Math.ceil((checkInTime - Date.now()) / (1000 * 60 * 60 * 24))
-      : 0;
+    const now = new Date();
+    const cancellationDate = now.toISOString();
+    const trimmedReason = reason?.trim();
+    const cancellationNote = trimmedReason
+      ? `Cancelled by ${cancelledBy}: ${trimmedReason}`
+      : `Cancelled by ${cancelledBy}`;
 
-    switch (policy as string) {
-      case 'FLEXIBLE':
-        refundAmount = daysUntilCheckIn >= 1 ? booking.amount : 0;
-        break;
-      case 'MODERATE':
-        refundAmount =
-          daysUntilCheckIn >= 5 ? booking.amount : booking.amount * 0.5;
-        break;
-      case 'STRICT':
-        refundAmount = 0;
-        break;
+    const checkInDate =
+      booking.stayBooking?.checkIn ||
+      booking.experienceBooking?.date ||
+      booking.transportBooking?.date;
+
+    let refundAmountNgwee = 0;
+    let penaltyFeeNgwee = 0;
+    let policy: string;
+
+    if (cancelledBy === 'guest') {
+      // Guest cancellation follows the listing cancellation policy.
+      policy = 'moderate';
+      const daysUntilCheckIn = checkInDate
+        ? Math.ceil(
+            (new Date(checkInDate).getTime() - now.getTime()) /
+              (1000 * 60 * 60 * 24),
+          )
+        : 0;
+      switch (policy) {
+        case 'flexible':
+          refundAmountNgwee = daysUntilCheckIn >= 1 ? booking.amount : 0;
+          break;
+        case 'moderate':
+          refundAmountNgwee =
+            daysUntilCheckIn >= 5
+              ? booking.amount
+              : Math.round(booking.amount * 0.5);
+          break;
+        case 'strict':
+          refundAmountNgwee = 0;
+          break;
+      }
+    } else {
+      // Host or admin cancellation: the guest gets a full refund.
+      policy = 'full-refund';
+      refundAmountNgwee = booking.amount;
+      if (cancelledBy === 'host' && checkInDate) {
+        const hoursUntilCheckIn =
+          (new Date(checkInDate).getTime() - now.getTime()) / (1000 * 60 * 60);
+        if (hoursUntilCheckIn < 48) {
+          penaltyFeeNgwee = Math.round(booking.amount * 0.1);
+        }
+      }
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -908,8 +963,13 @@ export class BookingsService {
         data: {
           status: 'CANCELLED',
           expiresAt: null,
-          refundAmount: Math.round(refundAmount),
-          paymentStatus: refundAmount > 0 ? 'REFUNDED' : booking.paymentStatus,
+          refundAmount: refundAmountNgwee,
+          ...(refundAmountNgwee > 0 && booking.paymentStatus === 'PAID'
+            ? { paymentStatus: 'REFUNDED' }
+            : {}),
+          specialRequests: booking.specialRequests
+            ? `${booking.specialRequests} | ${cancellationNote}`
+            : cancellationNote,
         },
         include: {
           property: true,
@@ -925,12 +985,10 @@ export class BookingsService {
       return upd;
     });
 
-    const cancelledBy =
-      userId === booking.guestId
-        ? 'guest'
-        : userId === booking.hostId
-          ? 'host'
-          : 'admin';
+    // The log records who cancelled, the reason, and the money.
+    this.logger.log(
+      `Booking ${booking.bookingRef} cancelled by ${cancelledBy} (userId=${userId}). Reason: ${trimmedReason || 'none'}. Refund: ${refundAmountNgwee} Ngwee. Penalty: ${penaltyFeeNgwee} Ngwee.`,
+    );
 
     const [guestForCancel, hostForCancel] = await Promise.all([
       this.prisma.user.findUnique({ where: { id: booking.guestId } }),
@@ -938,169 +996,36 @@ export class BookingsService {
     ]);
     const cancelListingName = updated.property?.name || booking.bookingRef;
 
-
     await this.notifications.onBookingCancelled({
       guestUserId: booking.guestId,
-      guestEmail: guestForCancel!.email,
-      guestName: guestForCancel!.name || 'Guest',
+      guestEmail: guestForCancel?.email ?? booking.customerEmail ?? '',
+      guestName: guestForCancel?.name || 'Guest',
       hostUserId: booking.hostId,
-      hostEmail: hostForCancel!.email,
-      hostName: hostForCancel!.name || 'Host',
+      hostEmail: hostForCancel?.email ?? '',
+      hostName: hostForCancel?.name || 'Host',
       bookingRef: booking.bookingRef,
       listingId: booking.propertyId,
       listingName: cancelListingName,
-      refundAmountNgwee: Math.round(refundAmount),
+      refundAmountNgwee,
       cancelledBy,
     });
-
-    return {
-      status: 'cancelled',
-      refundEligible: refundAmount > 0,
-      refundAmount: Math.round(refundAmount),
-      policy: policy.toLowerCase(),
-      message:
-        refundAmount > 0
-          ? `Refund of ZMW ${(refundAmount / 100).toFixed(2)} processed. Amount will reflect in 5-7 business days.`
-          : 'No refund applicable based on the cancellation policy.',
-    };
-  }
-
-  // ─── 4.1 Host Cancels Reservation ──────────────────────────────────────────
-
-  async hostCancel(
-    bookingRefOrId: string,
-    hostId: string,
-    reason?: string,
-  ): Promise<HostCancelReservationResponseDto> {
-    const booking = await this.prisma.booking.findFirst({
-      where: {
-        OR: [{ id: bookingRefOrId }, { bookingRef: bookingRefOrId }],
-      },
-      include: {
-        property: true,
-        stayBooking: true,
-        experienceBooking: true,
-        transportBooking: true,
-        guest: true,
-      },
-    });
-    if (!booking) throw new NotFoundException('Booking not found');
-
-    const user = await this.prisma.user.findUnique({ where: { id: hostId } });
-    if (
-      booking.hostId !== hostId &&
-      booking.property.hostId !== hostId &&
-      user?.role !== 'ADMIN' &&
-      user?.role !== 'SUPER_ADMIN'
-    ) {
-      throw new ForbiddenException(
-        'Only the host of this property can perform this cancellation',
-      );
-    }
-
-    if (booking.status === 'CANCELLED') {
-      throw new BadRequestException('This booking has already been cancelled');
-    }
-    if (booking.status === 'COMPLETED') {
-      throw new BadRequestException('Cannot cancel a completed booking');
-    }
-
-    const cancellationReason = reason || 'Cancelled by host';
-    const refundAmountNgwee = booking.amount;
-
-    let penaltyFeeNgwee = 0;
-    const now = new Date();
-    const checkInDate =
-      booking.stayBooking?.checkIn ||
-      booking.experienceBooking?.date ||
-      booking.transportBooking?.date;
-    if (checkInDate) {
-      const diffHours =
-        (new Date(checkInDate).getTime() - now.getTime()) / (1000 * 60 * 60);
-      if (diffHours < 48) {
-        penaltyFeeNgwee = Math.round(booking.amount * 0.1);
-      }
-    }
-
-    const cancellationDate = now.toISOString();
-
-    // ── Reopen Inventory, Cancel Booking, and Sync Property Status ────────────────
-    await this.prisma.$transaction(async (tx) => {
-      if (booking.stayBooking?.checkedInAt) {
-        await tx.stayInventory.updateMany({
-          where: {
-            id: booking.stayBooking.stayInventoryId,
-            booked: { gt: 0 },
-          },
-          data: { booked: { decrement: 1 }, available: { increment: 1 } },
-        });
-      } else if (booking.experienceBooking) {
-        await tx.experienceSlot.update({
-          where: { id: booking.experienceBooking.experienceSlotId },
-          data: {
-            booked: { decrement: booking.experienceBooking.guests },
-            available: { increment: booking.experienceBooking.guests },
-          },
-        });
-      } else if (booking.transportBooking) {
-        await tx.transportInventory.update({
-          where: { id: booking.transportBooking.transportInventoryId },
-          data: {
-            booked: { decrement: booking.transportBooking.seats },
-            available: { increment: booking.transportBooking.seats },
-          },
-        });
-      }
-
-      // 2. Set booking status to CANCELLED and clear hold expiration
-      await tx.booking.update({
-        where: { id: booking.id },
-        data: {
-          status: 'CANCELLED',
-          expiresAt: null,
-          refundAmount: refundAmountNgwee,
-          specialRequests: booking.specialRequests
-            ? `${booking.specialRequests} | Host Cancelled: ${cancellationReason}`
-            : `Host Cancelled: ${cancellationReason}`,
-        },
-      });
-
-      // 2.5 Sync property status based on restored inventory
-      await this.syncPropertyStatus(tx, booking.propertyId);
-    });
-
-
-    // 4. Send cancellation notifications to guest and host
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.guestId,
-          type: 'BOOKING_CANCELLED',
-          title: 'Reservation Cancelled by Host',
-          description: `Your booking ${booking.bookingRef} for ${booking.property.name} was cancelled by the host. A full refund of ZMW ${(refundAmountNgwee / 100).toFixed(2)} has been issued.${reason ? ` Reason: ${reason}` : ''}`,
-        },
-      })
-      .catch(() => null);
-
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.hostId,
-          type: 'BOOKING_CANCELLED',
-          title: 'Reservation Cancelled',
-          description: `You cancelled booking ${booking.bookingRef}. Inventory has been reopened and the guest has received a full refund.${penaltyFeeNgwee > 0 ? ` Penalty fee: ZMW ${(penaltyFeeNgwee / 100).toFixed(2)}.` : ''}`,
-        },
-      })
-      .catch(() => null);
 
     return {
       bookingId: booking.id,
       bookingRef: booking.bookingRef,
       status: 'cancelled',
+      cancelledBy,
       inventoryReopened: true,
+      refundEligible: refundAmountNgwee > 0,
+      refundAmount: refundAmountNgwee,
       refundAmountNgwee,
       penaltyFeeNgwee,
+      policy,
       cancellationDate,
+      message:
+        refundAmountNgwee > 0
+          ? `Refund of ZMW ${(refundAmountNgwee / 100).toFixed(2)} processed. Amount will reflect in 5-7 business days.`
+          : 'No refund applicable based on the cancellation policy.',
     };
   }
 
