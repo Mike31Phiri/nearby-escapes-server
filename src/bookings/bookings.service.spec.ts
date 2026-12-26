@@ -172,6 +172,6 @@ describe('BookingsService', () => {
 
   it('checks missing booking during host check-in', async () => {
     prisma.booking.findFirst.mockResolvedValue(null);
-    await expect(service.checkIn('b1', 'h1', {} as any)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.checkIn('b1', 'h1')).rejects.toBeInstanceOf(NotFoundException);
   });
 });

@@ -29,7 +29,6 @@ import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { ConfirmCheckInDto } from './dto/confirm-check-in.dto';
 import type { User } from '@prisma/client';
 import { Public } from '../auth/decorators/public.decorator';
 
@@ -103,7 +102,7 @@ export class BookingsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Cancel a booking and reopen inventory. The guest, the host, or an admin can call it; the actor is taken from the token and written to the logs.',
+      'Cancel a booking and reopen inventory. The guest, the host, or an admin can call it; the actor is taken from the token and written to the logs. :id accepts the booking id or the booking reference.',
   })
   @ApiResponse({ status: 200, type: CancelBookingResponseDto })
   cancel(
@@ -127,22 +126,30 @@ export class BookingsController {
   @Post(':id/check-in')
   @Version(['1', VERSION_NEUTRAL])
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Host initiates guest check-in (triggers guest confirmation request)' })
+  @ApiOperation({
+    summary:
+      'Host checks in a booking. :id accepts the booking id or the booking reference.',
+  })
   checkIn(
     @CurrentUser() user: User,
-    @Param('id') id: string,
-    @Body() dto: ConfirmCheckInDto,
+    @Param('id') idOrBookingRef: string,
   ) {
-    return this.bookingsService.checkIn(id, user.id, dto);
+    return this.bookingsService.checkIn(idOrBookingRef, user.id);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/check-out')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Host confirms guest check-out (reopens inventory immediately)' })
-  checkOut(@CurrentUser() user: User, @Param('id') id: string) {
-    return this.bookingsService.checkOut(id, user.id);
+  @ApiOperation({
+    summary:
+      'Host confirms guest check-out (reopens inventory immediately). :id accepts the booking id or the booking reference.',
+  })
+  checkOut(
+    @CurrentUser() user: User,
+    @Param('id') idOrBookingRef: string,
+  ) {
+    return this.bookingsService.checkOut(idOrBookingRef, user.id);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

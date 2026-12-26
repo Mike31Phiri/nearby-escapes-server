@@ -87,23 +87,10 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
     prisma.booking.findFirst.mockResolvedValue(mockBooking);
     prisma.user.findUnique.mockResolvedValue({ id: 'host_1', role: 'HOST' });
 
-    const result = await service.checkIn('b_123', 'host_1', {
-      invoiceNumber: 'INV-001',
-      payoutMethod: 'MOBILE_MONEY',
-      payoutDestination: { phoneNumber: '+260971234567' },
-    });
+    const result = await service.checkIn('b_123', 'host_1');
 
     expect(result.checkInPending).toBe(true);
     expect(result.message).toContain('Waiting for guest confirmation');
-    expect(prisma.payout.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: expect.objectContaining({
-          method: 'MOBILE_MONEY',
-          destinationDetails: { phoneNumber: '+260971234567' },
-          status: 'PENDING',
-        }),
-      }),
-    );
     expect(prisma.notification.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
