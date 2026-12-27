@@ -10,7 +10,9 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { DpoService } from './dpo.service';
+import { PaymentsService } from './payments.service';
 import { CreateTokenDto } from './dto/create-token.dto';
+import { InitiatePaymentDto } from './dto/initiate-payment.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { User } from '@prisma/client';
@@ -19,7 +21,29 @@ import { Public } from '../auth/decorators/public.decorator';
 @ApiTags('Payments')
 @Controller('payments')
 export class PaymentsController {
-  constructor(private dpoService: DpoService) {}
+  constructor(
+    private dpoService: DpoService,
+    private paymentsService: PaymentsService,
+  ) {}
+
+  /**
+   * Initiate a payment with the gateway the guest chose.
+   * POST /api/payments/initiate
+   */
+  @UseGuards(JwtAuthGuard)
+  @Post('initiate')
+  @Version(['1', VERSION_NEUTRAL])
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Initiate a payment (provider: dpo, airtel, mtn or eskrow)',
+  })
+  @ApiBearerAuth('access-token')
+  async initiatePayment(
+    @CurrentUser() user: User,
+    @Body() dto: InitiatePaymentDto,
+  ) {
+    return this.paymentsService.initiate(user, dto);
+  }
 
   // ── DPO Group Gateway Endpoints ──────────────────────────────────────────
 

@@ -148,6 +148,7 @@ On booking routes, `:id` accepts the booking id or the booking reference.
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
+| POST | `/payments/initiate` | Guest | Start a payment with the chosen provider: `dpo`, `airtel`, `mtn` or `eskrow`. |
 | POST | `/payments/dpo/initiate` | Guest | Create the DPO payment token. |
 | POST | `/payments/dpo/verify` | Guest | Verify a payment token. |
 | POST | `/payments/dpo/webhook` | Public | DPO server callback. |

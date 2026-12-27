@@ -1,6 +1,10 @@
 import { Module } from '@nestjs/common';
 import { PaymentsController } from './payments.controller';
 import { DpoService } from './dpo.service';
+import { PaymentsService } from './payments.service';
+import { AirtelMoneyService } from './airtel-money.service';
+import { MtnMoneyService } from './mtn-money.service';
+import { EskrowService } from './eskrow.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { BullModule } from '@nestjs/bullmq';
 import { QueuesModule } from '../queues/queues.module';
@@ -26,7 +30,14 @@ import { PackagesModule } from '../packages/packages.module';
     BullModule.registerQueue({ name: NOTIFICATION_EVENTS_QUEUE }),
   ],
   controllers: [PaymentsController],
-  providers: [DpoService, PaymentCallbackProcessor],
-  exports: [DpoService],
+  providers: [
+    DpoService,
+    PaymentsService,
+    AirtelMoneyService,
+    MtnMoneyService,
+    EskrowService,
+    PaymentCallbackProcessor,
+  ],
+  exports: [DpoService, PaymentsService],
 })
 export class PaymentsModule {}

@@ -48,7 +48,7 @@ A simulated payment uses `booking-confirmed-notification` instead.
 
 ### 2. Guest pays
 
-1. `POST /api/payments/dpo/initiate` writes an `UNPAID` payment and the provider token.
+1. `POST /api/payments/initiate` starts the payment on the chosen gateway (`dpo`, `airtel`, `mtn` or `eskrow`) and writes an `UNPAID` payment with the provider reference.
 2. The DPO webhook adds `payment-callback`.
 3. `PaymentCallbackProcessor` runs `DpoService.processCallback`.
 4. The payment transaction writes only the payment row. On a successful payment it adds `booking-confirm-paid` to `booking-events`.
@@ -86,7 +86,7 @@ Package payments follow the same path with `package-confirm-paid`, `package-conf
 
 - The booking cron runs every minute and claims expired `PENDING` bookings. For each claimed booking it reopens inventory and adds `booking-hold-expired-notification`.
 - The package cron runs every minute and calls `expireHold`. The package hold job also runs after the 10-minute delay.
-- A DPO initiate call also expires a hold that is already past its window.
+- Any gateway initiate call also expires a hold that is already past its window.
 
 ### 8. Job rules
 
@@ -99,4 +99,4 @@ Package payments follow the same path with `package-confirm-paid`, `package-conf
 - All jobs use a stable `jobId`. A repeat add does not create a second job.
 - Default retry is 5 attempts with exponential backoff. Payment callbacks use 8 attempts.
 - Email is disabled when `NODE_ENV` is not `production`.
-- The payment service still calls `expireHold` on booking and package services in the DPO initiate path when a hold is already past its window.
+- The payment service still calls `expireHold` on booking and package services in the initiate path when a hold is already past its window.

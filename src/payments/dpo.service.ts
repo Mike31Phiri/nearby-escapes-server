@@ -50,14 +50,18 @@ export class DpoService {
     this.serviceTypeId = config.get<string>('DPO_SERVICE_TYPE_ID') || '6666';
   }
 
-  async createPaymentToken(user: User, dto: CreateTokenDto) {
+  /**
+   * Checks the booking or package booking for a payment attempt. All gateways
+   * use this same check before they start a payment.
+   */
+  async resolvePaymentTarget(user: User, bookingRef: string) {
     const booking = await this.prisma.booking.findUnique({
-      where: { bookingRef: dto.bookingRef },
+      where: { bookingRef },
     });
     const packageBooking = booking
       ? null
       : await this.prisma.packageBooking.findUnique({
-          where: { bookingRef: dto.bookingRef },
+          where: { bookingRef },
           include: { payment: true },
         });
     if (!booking && !packageBooking) throw new NotFoundException('Booking not found');
@@ -95,6 +99,13 @@ export class DpoService {
         'Your 10-minute booking hold has expired. Please initiate a new booking.',
       );
     }
+
+    return { booking, packageBooking, amount, currency };
+  }
+
+  async createPaymentToken(user: User, dto: CreateTokenDto) {
+    const { booking, packageBooking, amount, currency } =
+      await this.resolvePaymentTarget(user, dto.bookingRef);
 
     const callbackUrl =
       dto.callbackUrl ||

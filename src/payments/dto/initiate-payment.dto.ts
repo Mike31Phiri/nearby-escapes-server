@@ -1,9 +1,8 @@
-import { IsString } from 'class-validator';
+import { IsNotEmpty, IsString } from 'class-validator';
+import { CreateTokenDto } from './create-token.dto';
 
-export class InitiatePaymentDto {
+export class InitiatePaymentDto extends CreateTokenDto {
   @IsString()
-  bookingId: string;
-
-  @IsString()
-  provider: string; // e.g. 'mtn', 'airtel', 'zamtel', 'visa'
+  @IsNotEmpty()
+  provider: string; // dpo | airtel | mtn | eskrow
 }
