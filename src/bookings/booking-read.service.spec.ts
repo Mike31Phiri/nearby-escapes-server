@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { BookingReadService } from './booking-read.service';
 
 describe('BookingReadService', () => {
@@ -32,13 +32,6 @@ describe('BookingReadService', () => {
     await expect(service.findOne('R1', 'other', 'CUSTOMER')).rejects.toBeInstanceOf(ForbiddenException);
     prisma.booking.findFirst.mockResolvedValue(null);
     await expect(service.findOne('missing', 'u1', 'CUSTOMER')).rejects.toBeInstanceOf(NotFoundException);
-  });
-
-  it('requires a paid receipt and returns receipt fields for an owner', async () => {
-    prisma.booking.findFirst.mockResolvedValue({ id: 'b1', bookingRef: 'R1', guestId: 'u1', hostId: 'h1', currency: 'ZMW', property: { name: 'Cabin' }, payment: { status: 'PAID', amount: 1000, provider: 'DPO', providerRef: 't1', receiptUrl: null, updatedAt: new Date(), createdAt: new Date() } });
-    await expect(service.getReceipt('R1', 'u1', 'CUSTOMER')).resolves.toMatchObject({ bookingRef: 'R1', propertyName: 'Cabin', status: 'paid' });
-    prisma.booking.findFirst.mockResolvedValue({ guestId: 'u1', hostId: 'h1', payment: null });
-    await expect(service.getReceipt('R1', 'u1', 'CUSTOMER')).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('filters personal bookings by guest or host', async () => {

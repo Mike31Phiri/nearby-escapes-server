@@ -76,7 +76,6 @@ describe('BookingsService', () => {
     await expect(service.releaseHold('b1', 'u1')).rejects.toBeInstanceOf(ForbiddenException);
     prisma.booking.findFirst.mockResolvedValue(null);
     await expect(service.findOne('b1', 'u1', 'CUSTOMER')).rejects.toBeInstanceOf(NotFoundException);
-    await expect(service.getReceipt('b1', 'u1', 'CUSTOMER')).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.cancel('b1', 'u1')).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.hostCancel('b1', 'h1')).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.checkOut('b1', 'h1')).rejects.toBeInstanceOf(NotFoundException);
@@ -145,9 +144,8 @@ describe('BookingsService', () => {
     await expect(service.handleExpiredHolds()).resolves.toBeUndefined();
   });
 
-  it('checks missing booking during host check-in and guest confirmation', async () => {
+  it('checks missing booking during host check-in', async () => {
     prisma.booking.findFirst.mockResolvedValue(null);
     await expect(service.checkIn('b1', 'h1', {} as any)).rejects.toBeInstanceOf(NotFoundException);
-    await expect(service.confirmCheckIn('b1', 'u1')).rejects.toBeInstanceOf(NotFoundException);
   });
 });

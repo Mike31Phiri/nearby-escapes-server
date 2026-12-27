@@ -16,6 +16,7 @@ import { VerifyEmailDto } from './dto/verify-email.dto';
 import { ResendVerificationDto } from './dto/resend-verification.dto';
 import * as bcrypt from 'bcrypt';
 import { randomInt, randomUUID } from 'crypto';
+import { Role } from '@prisma/client';
 
 @Injectable()
 export class AuthService {
@@ -30,7 +31,7 @@ export class AuthService {
     return randomInt(100000, 1000000).toString();
   }
 
-  async register(dto: RegisterDto) {
+  async register(dto: RegisterDto, role: Role = Role.GUEST) {
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
@@ -53,6 +54,7 @@ export class AuthService {
           name: dto.name,
           password: hashed,
           phone: dto.phone || null,
+          role,
           isVerified: false,
           verificationStatus: 'PENDING',
           verificationCode,
@@ -66,7 +68,7 @@ export class AuthService {
           password: hashed,
           name: dto.name,
           phone: dto.phone || null,
-          role: 'GUEST',
+          role,
           isVerified: false,
           verificationStatus: 'PENDING',
           verificationCode,

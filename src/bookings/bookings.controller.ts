@@ -29,7 +29,6 @@ import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { ConfirmCheckInDto } from './dto/confirm-check-in.dto';
 import type { User } from '@prisma/client';
 import { Public } from '../auth/decorators/public.decorator';
 
@@ -91,14 +90,6 @@ export class BookingsController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get(':id/receipt')
-  @Version(['1', VERSION_NEUTRAL])
-  @ApiOperation({ summary: 'Get paid booking receipt for the guest, host, or admin' })
-  getReceipt(@CurrentUser() user: User, @Param('id') id: string) {
-    return this.bookingsService.getReceipt(id, user.id, user.role);
-  }
-
-  @UseGuards(JwtAuthGuard)
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: '4.1 Cancel reservation by booking ID and reopen inventory' })
@@ -108,7 +99,7 @@ export class BookingsController {
     @Param('id') id: string,
     @Body() dto?: HostCancelReservationDto & CancelBookingDto,
   ) {
-    if (dto?.cancelledBy === 'host' || user.role === 'HOST') {
+    if (user.role === 'HOST' || user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
       return this.bookingsService.hostCancel(id, user.id, dto?.reason);
     }
     return this.bookingsService.cancel(id, user.id, dto?.reason);
@@ -134,15 +125,6 @@ export class BookingsController {
     @Body() dto: ConfirmCheckInDto,
   ) {
     return this.bookingsService.checkIn(id, user.id, dto);
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Post(':id/confirm-check-in')
-  @Version(['1', VERSION_NEUTRAL])
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Guest confirms physical arrival and completes check-in' })
-  confirmCheckIn(@CurrentUser() user: User, @Param('id') id: string) {
-    return this.bookingsService.confirmCheckIn(id, user.id);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

@@ -109,42 +109,9 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
         data: expect.objectContaining({
           userId: 'guest_1',
           type: 'CHECKED_IN',
-          actionUrl: '/bookings/b_123/confirm-check-in',
         }),
       }),
     );
   });
 
-  it('Step 2: Guest confirms arrival and timestamps the pending payout request', async () => {
-    const payout = {
-      id: 'payout_1',
-      status: 'PENDING',
-      netAmount: 85000,
-      method: 'MOBILE_MONEY',
-      destinationDetails: { phoneNumber: '+260971234567' },
-    };
-    prisma.booking.findFirst.mockResolvedValue({
-      ...mockBooking,
-      invoice: { ...mockBooking.invoice, verifiedAt: new Date(), verifiedByHostId: 'host_1' },
-      payout,
-    });
-    prisma.user.findUnique.mockResolvedValue({ id: 'guest_1', role: 'CUSTOMER' });
-    prisma.booking.findUniqueOrThrow.mockResolvedValue({
-      ...mockBooking,
-      status: 'CHECKED_IN',
-      payout,
-    });
-
-    const result = await service.confirmCheckIn('b_123', 'guest_1');
-
-    expect(result.booking.status).toBe('checked_in');
-    expect(result.payout.status).toBe('pending');
-    expect(prisma.booking.update).toHaveBeenCalled();
-    expect(prisma.payout.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { bookingId: 'b_123', status: 'PENDING' },
-        data: expect.objectContaining({ requestedAt: expect.any(Date) }),
-      }),
-    );
-  });
 });

@@ -22,7 +22,6 @@ import { InvoicesModule } from './invoices/invoices.module';
 import { PackagesModule } from './packages/packages.module';
 import { HomeModule } from './home/home.module';
 import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor';
-import { HostApplicationsModule } from './host-applications/host-applications.module';
 /*The consolidation of all the modules */
 @Module({
   imports: [
@@ -46,7 +45,6 @@ import { HostApplicationsModule } from './host-applications/host-applications.mo
     InvoicesModule,
     PackagesModule,
     HomeModule,
-    HostApplicationsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GlobalJwtAuthGuard },

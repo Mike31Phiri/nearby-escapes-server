@@ -8,7 +8,6 @@ import {
   HttpCode,
   HttpStatus,
   Header,
-  GoneException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
@@ -94,11 +93,14 @@ export class AuthController {
   @Public()
   @Post('host/register')
   @Throttle({ default: { limit: 5, ttl: 60000 } })
-  @HttpCode(HttpStatus.GONE)
-  @ApiOperation({ summary: 'Retired: apply through POST /host-applications' })
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create a host account' })
   @ApiBody({ type: RegisterDto })
-  registerHost() {
-    throw new GoneException('Direct host registration is disabled. Register as a guest, then submit POST /host-applications for admin review.');
+  async registerHost(
+    @Body() dto: RegisterDto,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    return this.registerWithRole(dto, Role.HOST, res);
   }
 
   @Public()
