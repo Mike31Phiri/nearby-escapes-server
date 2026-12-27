@@ -7,7 +7,7 @@ All API routes use the `/api` prefix. Workers run in the same NestJS process.
 | Queue | Producer | Worker | What it does |
 | --- | --- | --- | --- |
 | `payment-events` | `DpoService.handleCallback` | `PaymentCallbackProcessor` | Runs `DpoService.processCallback`. |
-| `booking-events` | `DpoService.processCallback` | `BookingEventsProcessor` | Confirms one paid booking, then adds its notification and receipt jobs. |
+| `booking-events` | `DpoService.processCallback` | `BookingEventsProcessor` | Confirms one paid booking, then adds its notification and receipt jobs. Also ends one expired hold. |
 | `package-events` | `PackagesService.book`, `DpoService.processPackageCallback` | `PackageEventsProcessor` | Expires one package hold, or confirms one paid package booking. |
 | `notification-events` | Booking and package code | `NotificationEventsProcessor` | Writes in-app notifications and sends email. |
 | `receipt-events` | Booking and package code | `ReceiptEventsProcessor` | Builds the PDF and HTML receipt, then emails the guest. |
@@ -19,6 +19,7 @@ All API routes use the `/api` prefix. Workers run in the same NestJS process.
 | `payment-callback` | `payment-events` | DPO callback payload | `DpoService.handleCallback` | Reads and updates the payment. |
 | `booking-confirm-paid` | `booking-events` | `{ bookingId, paidAt, transToken }` | `DpoService.processCallback` | `BookingsService.confirmPaid`: writes `CONFIRMED` and `PAID` on the booking, then adds `booking-confirmed-notification` and `generate-receipt`. If the hold already closed, adds `payment-late` instead. |
 | `package-confirm-paid` | `package-events` | `{ packageBookingId, paidAt, transToken }` | `DpoService.processPackageCallback` | `PackagesService.confirmPaid`: writes `CONFIRMED` and `PAID` on the package booking and its items, then adds `package-confirmed-notification` and `generate-package-receipt`. If the hold already closed, adds `package-payment-late` instead. |
+| `booking-hold-expired` | `booking-events` | `{ bookingId }` | `BookingsService.create` (delay 10 minutes) | `BookingsService.expireHold`: writes `FAILED` and restores inventory when the booking is still `PENDING` and `UNPAID`. |
 | `package-hold-expired` | `package-events` | `{ packageBookingId }` | `PackagesService.book` | `PackagesService.expireHold`. |
 | `booking-created-notification` | `notification-events` | `{ bookingId }` | `BookingsService.create` | Guest and host "booking received" message and email. |
 | `booking-confirmed-notification` | `notification-events` | `{ bookingId, bookingRef, guestId, hostId }` | `BookingsService.create` (simulated payment) and `BookingsService.confirmPaid` | Guest and host "booking confirmed" message and email. |
@@ -84,7 +85,9 @@ Package payments follow the same path with `package-confirm-paid`, `package-conf
 
 ### 7. Hold expiry
 
-- The booking cron runs every minute and claims expired `PENDING` bookings. For each claimed booking it reopens inventory and adds `booking-hold-expired-notification`.
+- `POST /api/bookings` writes the booking and adds `booking-hold-expired` to `booking-events` with a 10-minute delay. Redis keeps the timer.
+- The delayed job claims the booking with one conditional update. If it is still `PENDING` and `UNPAID`, the booking becomes `FAILED`, inventory goes back, and `booking-hold-expired-notification` tells the guest.
+- The booking cron runs every minute as a safety net and calls the same `expireHold`.
 - The package cron runs every minute and calls `expireHold`. The package hold job also runs after the 10-minute delay.
 - Any gateway initiate call also expires a hold that is already past its window.
 

@@ -133,12 +133,14 @@ export class NotificationsService {
       where: { id: bookingId },
       include: { guest: true, property: true },
     });
-    if (!booking || booking.status !== 'CANCELLED') return;
+    if (!booking || !['FAILED', 'CANCELLED', 'EXPIRED'].includes(booking.status)) {
+      return;
+    }
     await this.push(
       booking.guestId,
       'BOOKING_CANCELLED',
-      `Booking hold expired — ${booking.bookingRef}`,
-      'The 10-minute payment window ended, so the booking was cancelled and inventory released. Please try again.',
+      `Booking failed — ${booking.bookingRef}`,
+      'The 10-minute hold ended before payment. The booking failed and the inventory was released. Please try again.',
       { actionUrl: '/bookings', actionLabel: 'Book Again', metadata: { bookingRef: booking.bookingRef } },
     );
     await this.push(

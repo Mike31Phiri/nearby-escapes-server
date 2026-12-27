@@ -80,9 +80,13 @@ export class DpoService {
         'Only the booking guest or an admin can initiate its payment',
       );
     }
-    if (bookingStatus === 'CANCELLED' || bookingStatus === 'EXPIRED') {
+    if (
+      bookingStatus === 'CANCELLED' ||
+      bookingStatus === 'EXPIRED' ||
+      bookingStatus === 'FAILED'
+    ) {
       throw new BadRequestException(
-        'This booking has been cancelled or has expired.',
+        'This booking has been cancelled, failed, or has expired.',
       );
     }
     if (paymentStatus === 'PAID') {

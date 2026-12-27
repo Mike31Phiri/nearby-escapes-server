@@ -393,6 +393,9 @@ model Booking {
   createdAt                      DateTime           @default(now())
   updatedAt                      DateTime           @updatedAt
   expiresAt                      DateTime?
+  // One key per checkout attempt. A retry with the same key never takes
+  // inventory twice and returns the booking from the first request.
+  idempotencyKey                 String?
   packageBookingId               String?
   packageInclusionId             String?
   packageInvoiceVerifiedAt       DateTime?
@@ -412,6 +415,7 @@ model Booking {
   packageBooking                 PackageBooking?    @relation(fields: [packageBookingId], references: [id], onDelete: Cascade)
   packageInclusion               PackageInclusion?  @relation(fields: [packageInclusionId], references: [id], onDelete: SetNull)
 
+  @@unique([guestId, idempotencyKey])
   @@index([guestId, status, createdAt])
   @@index([hostId, status, createdAt])
   @@index([propertyId, type, status])
@@ -958,6 +962,8 @@ enum BookingStatus {
   COMPLETED
   EXPIRED
   CHECKED_IN
+  // The 10-minute hold ended before payment. Inventory was released.
+  FAILED
 }
 
 enum InventoryStatus {

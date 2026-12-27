@@ -72,4 +72,10 @@ export class CreateBookingDto {
   @IsOptional()
   @IsString()
   paymentMethod?: string;
+
+  // One key per checkout attempt. A retry with the same key returns the same
+  // booking and never takes inventory twice.
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
 }

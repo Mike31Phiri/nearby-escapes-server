@@ -14,6 +14,8 @@ export const PACKAGE_PAYMENT_FAILED_JOB = 'package-payment-failed';
 export const PACKAGE_PAYMENT_LATE_JOB = 'package-payment-late';
 export const PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB = 'package-hold-expired-notification';
 export const BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB = 'booking-hold-expired-notification';
+// Delayed job on the booking queue. It fires after the 10-minute hold.
+export const BOOKING_HOLD_EXPIRED_JOB = 'booking-hold-expired';
 
 // Payment paid -> the booking or package worker confirms the booking row.
 // Only that worker adds the notification and receipt jobs.

@@ -123,6 +123,7 @@ On booking routes, `:id` accepts the booking id or the booking reference.
 | GET | `/bookings/grouped` | Guest | Bookings grouped by state. |
 | GET | `/bookings/:id` | Guest, Host, Admin | Booking detail. |
 | GET | `/bookings/:id/receipt` | Guest, Host, Admin | Paid booking receipt data. |
+| PATCH | `/bookings/:id` | Guest | Change details on an open 10-minute hold. Send `expectedUpdatedAt` to stop a stale write. |
 | POST | `/bookings/:id/cancel` | Guest, Host, Admin | Cancel, refund and reopen inventory. |
 | POST | `/bookings/:id/release` | Guest | Release a pending hold. |
 | POST | `/bookings/:id/check-in` | Host, Admin | Complete check-in. |
