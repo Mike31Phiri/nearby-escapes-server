@@ -19,6 +19,7 @@ import {
   BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
   BOOKING_STATUS_UPDATED_NOTIFICATION_JOB,
   NOTIFICATION_EVENTS_QUEUE,
+  PAYMENT_LATE_JOB,
   RECEIPT_EVENTS_QUEUE,
   RECEIPT_GENERATION_JOB,
 } from '../queues/queues.constants';
@@ -1340,23 +1341,67 @@ export class BookingsService {
     }
   }
 
-  async confirmPaidFromGateway(
-    tx: any,
-    bookingId: string,
-    paidAt: Date,
-  ): Promise<{ count: number }> {
-    return tx.booking.updateMany({
-      where: {
-        id: bookingId,
-        status: 'PENDING',
-        expiresAt: { gt: paidAt },
-      },
-      data: {
-        paymentStatus: 'PAID',
-        status: 'CONFIRMED',
-        expiresAt: null,
+  /**
+   * Confirms one paid booking. The payment worker adds the job after it writes
+   * the payment row. This worker writes the booking row, then adds one
+   * notification job and one receipt job.
+   */
+  async confirmPaid(bookingId: string, paidAt: Date): Promise<void> {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      select: {
+        bookingRef: true,
+        guestId: true,
+        hostId: true,
+        status: true,
+        paymentStatus: true,
       },
     });
+    if (!booking) return;
+
+    const confirmed = await this.prisma.$transaction(async (tx) => {
+      const transition = await tx.booking.updateMany({
+        where: {
+          id: bookingId,
+          status: 'PENDING',
+          expiresAt: { gt: paidAt },
+        },
+        data: {
+          status: 'CONFIRMED',
+          paymentStatus: 'PAID',
+          expiresAt: null,
+        },
+      });
+      return transition.count === 1;
+    });
+
+    if (confirmed) {
+      await this.enqueueNotification(
+        BOOKING_CONFIRMED_NOTIFICATION_JOB,
+        {
+          bookingId,
+          bookingRef: booking.bookingRef,
+          guestId: booking.guestId,
+          hostId: booking.hostId,
+        },
+        `booking-confirmed-notification-${bookingId}`,
+      );
+      await this.enqueueReceipt(bookingId);
+      return;
+    }
+
+    if (booking.status === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
+      return;
+    }
+
+    this.logger.error(
+      `Payment for booking ${booking.bookingRef} arrived after the hold closed; it needs refund or reconciliation.`,
+    );
+    await this.enqueueNotification(
+      PAYMENT_LATE_JOB,
+      { bookingId },
+      `late-payment-${bookingId}`,
+    );
   }
 
   async expireHold(bookingId: string): Promise<boolean> {

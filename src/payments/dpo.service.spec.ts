@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import axios from 'axios';
 import { DpoService } from './dpo.service';
+import { BOOKING_CONFIRM_PAID_JOB } from '../queues/queues.constants';
 
 jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
 jest.mock('../notifications/notifications.service', () => ({ NotificationsService: class {} }));
@@ -11,8 +12,9 @@ jest.mock('axios', () => ({ __esModule: true, default: { post: jest.fn() } }));
 describe('DpoService', () => {
   let prisma: any;
   let queue: any;
+  let bookingQueue: any;
+  let packageQueue: any;
   let notificationQueue: any;
-  let receiptQueue: any;
   let service: DpoService;
   const user = { id: 'u1', email: 'u@example.com', role: 'CUSTOMER' } as any;
   beforeEach(() => {
@@ -22,16 +24,18 @@ describe('DpoService', () => {
       packagePayment: { findFirst: jest.fn() },
     };
     queue = { add: jest.fn().mockResolvedValue({}) };
+    bookingQueue = { add: jest.fn().mockResolvedValue({}) };
+    packageQueue = { add: jest.fn().mockResolvedValue({}) };
     notificationQueue = { add: jest.fn().mockResolvedValue({}) };
-    receiptQueue = { add: jest.fn().mockResolvedValue({}) };
     service = new DpoService(
       { get: jest.fn().mockReturnValue('') } as any,
       prisma,
       { expireHold: jest.fn() } as any,
       { expireHold: jest.fn() } as any,
       queue,
+      bookingQueue,
+      packageQueue,
       notificationQueue,
-      receiptQueue,
     );
     jest.clearAllMocks();
   });
@@ -61,5 +65,24 @@ describe('DpoService', () => {
     prisma.packagePayment.findFirst.mockResolvedValue(null);
     await expect(service.processCallback({ transToken: 'unknown', status: 'FAILED' })).resolves.toBeUndefined();
     expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('writes only the payment row and queues one confirm job for a paid booking', async () => {
+    prisma.payment.findFirst.mockResolvedValue({ id: 'pay1', bookingId: 'b1' });
+    prisma.$transaction = jest.fn(async (fn: any) => fn({
+      payment: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'pay1', status: 'UNPAID' }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+    }));
+    await service.processCallback({ transToken: 't1', status: 'SUCCESSFUL' });
+
+    expect(bookingQueue.add).toHaveBeenCalledWith(
+      BOOKING_CONFIRM_PAID_JOB,
+      expect.objectContaining({ bookingId: 'b1', transToken: 't1' }),
+      expect.objectContaining({ jobId: 'booking-confirm-paid-b1' }),
+    );
+    expect(notificationQueue.add).not.toHaveBeenCalled();
+    expect(prisma.booking.update).not.toHaveBeenCalled();
   });
 });

@@ -113,9 +113,6 @@ describe('NotificationsService', () => {
     await service.processPackageLatePayment('p1');
     await service.processPackageHoldExpired('p1');
     await service.processLatePayment('b1');
-    await service.processReceiptReady('b1');
-    await service.processPackageReceiptReady('p1');
-    await service.processBookingPaid('b1');
     await service.processPaymentFailed('b1');
     await service.processHoldExpired('b1');
     await service.processBookingCreated('b1');

@@ -8,10 +8,7 @@ import { ReceiptEventsProcessor } from './receipts.processor';
 import {
   PACKAGE_RECEIPT_GENERATION_JOB,
   RECEIPT_GENERATION_JOB,
-  RECEIPT_READY_NOTIFICATION_JOB,
-  PACKAGE_RECEIPT_READY_JOB,
 } from '../queues/queues.constants';
-
 
 function paidBooking() {
   return {
@@ -35,7 +32,6 @@ function paidBooking() {
 describe('ReceiptEventsProcessor', () => {
   let prisma: any;
   let receipts: any;
-  let notificationQueue: any;
   let processor: ReceiptEventsProcessor;
 
   beforeEach(() => {
@@ -48,8 +44,7 @@ describe('ReceiptEventsProcessor', () => {
       buildPackagePayload: jest.fn().mockReturnValue({ receiptNo: 'R2' }),
       sendReceipt: jest.fn().mockResolvedValue(undefined),
     };
-    notificationQueue = { add: jest.fn().mockResolvedValue(undefined) };
-    processor = new ReceiptEventsProcessor(prisma, receipts, notificationQueue);
+    processor = new ReceiptEventsProcessor(prisma, receipts);
   });
 
   it('generates and sends a receipt for a paid booking', async () => {
@@ -65,11 +60,6 @@ describe('ReceiptEventsProcessor', () => {
     );
     expect(receipts.buildBookingPayload).toHaveBeenCalledTimes(1);
     expect(receipts.sendReceipt).toHaveBeenCalledWith({ receiptNo: 'R1' });
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      RECEIPT_READY_NOTIFICATION_JOB,
-      { bookingId: 'b1' },
-      expect.objectContaining({ jobId: 'receipt-ready-notification-b1' }),
-    );
   });
 
   it('skips a booking that is not paid', async () => {
@@ -84,7 +74,6 @@ describe('ReceiptEventsProcessor', () => {
     } as any);
 
     expect(receipts.sendReceipt).not.toHaveBeenCalled();
-    expect(notificationQueue.add).not.toHaveBeenCalled();
   });
 
   it('skips a booking that does not exist', async () => {
@@ -112,11 +101,6 @@ describe('ReceiptEventsProcessor', () => {
 
     expect(receipts.buildPackagePayload).toHaveBeenCalledTimes(1);
     expect(receipts.sendReceipt).toHaveBeenCalledWith({ receiptNo: 'R2' });
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      PACKAGE_RECEIPT_READY_JOB,
-      { packageBookingId: 'p1' },
-      expect.objectContaining({ jobId: 'package-receipt-ready-p1' }),
-    );
   });
 
   it('ignores other job names', async () => {
