@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsInt, Min, IsDateString, IsIn, IsBoolean } from 'class-validator';
+import { IsString, IsOptional, IsInt, Min, IsDateString, IsIn } from 'class-validator';
 
 export class CreateBookingDto {
   @IsOptional()
@@ -64,14 +64,6 @@ export class CreateBookingDto {
   @IsOptional()
   @IsString()
   specialRequests?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  simulatePayment?: boolean;
-
-  @IsOptional()
-  @IsString()
-  paymentMethod?: string;
 
   // One key per checkout attempt. A retry with the same key returns the same
   // booking and never takes inventory twice.

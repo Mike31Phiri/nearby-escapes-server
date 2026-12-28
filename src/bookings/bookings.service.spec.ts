@@ -3,7 +3,28 @@ import {
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { BookingsService } from './bookings.service';
+
+const duplicateKeyError = () =>
+  new Prisma.PrismaClientKnownRequestError('duplicate key', {
+    code: 'P2002',
+    clientVersion: 'test',
+  });
+
+const stayListing = () => ({
+  id: 'l1',
+  type: 'STAY',
+  currencyCode: 'ZMW',
+  partner,
+  stay: {
+    id: 's1',
+    roomTypes: [{ id: 'rt1', name: 'Cabin', maxGuests: 4, baseRate: 10000 }],
+    rateTypes: [],
+  },
+  escape: null,
+  transport: null,
+});
 
 const partner = {
   userId: 'h1',
@@ -65,13 +86,22 @@ describe('BookingsService', () => {
       },
       listing: { findUnique: jest.fn(), findFirst: jest.fn() },
       user: { findUnique: jest.fn(), create: jest.fn() },
-      stayInventory: { findMany: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      stayInventory: {
+        findMany: jest.fn(),
+        update: jest.fn().mockResolvedValue({ count: 1 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
       stayBooking: { create: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
-      escapeInventory: { findMany: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      escapeInventory: {
+        findMany: jest.fn(),
+        update: jest.fn().mockResolvedValue({ count: 1 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
       experienceBooking: { create: jest.fn(), findUnique: jest.fn() },
       transportInventory: {
         findUnique: jest.fn(),
         findFirst: jest.fn(),
+        update: jest.fn().mockResolvedValue({ count: 1 }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       transportBooking: { create: jest.fn(), findUnique: jest.fn() },
@@ -238,7 +268,11 @@ describe('BookingsService', () => {
     } as any);
 
     expect(result).toMatchObject({ success: true, bookingId: 'b1', amount: 18000 });
-    expect(prisma.stayInventory.updateMany).toHaveBeenCalledTimes(2);
+    expect(prisma.stayInventory.update).toHaveBeenCalledTimes(2);
+    expect(prisma.stayInventory.update).toHaveBeenCalledWith({
+      where: { id: 'inv1' },
+      data: { availableUnits: { decrement: 1 } },
+    });
     expect(prisma.stayBooking.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ stayId: 's1', stayInventoryId: 'inv1', units: 1 }),
@@ -286,8 +320,8 @@ describe('BookingsService', () => {
     } as any);
 
     expect(result.amount).toBe(16000);
-    expect(prisma.escapeInventory.updateMany).toHaveBeenCalledWith({
-      where: { id: 'ei1', availableSpots: { gte: 4 } },
+    expect(prisma.escapeInventory.update).toHaveBeenCalledWith({
+      where: { id: 'ei1' },
       data: { availableSpots: { decrement: 4 } },
     });
     expect(prisma.experienceBooking.create).toHaveBeenCalledWith(
@@ -348,8 +382,8 @@ describe('BookingsService', () => {
 >>>>>>> 301cb435aec5cb80879f7dcec7170c526483ef7f
 =======
     expect(result.amount).toBe(6000);
-    expect(prisma.transportInventory.updateMany).toHaveBeenCalledWith({
-      where: { id: 'ti1', availableSeats: { gte: 3 } },
+    expect(prisma.transportInventory.update).toHaveBeenCalledWith({
+      where: { id: 'ti1' },
       data: { availableSeats: { decrement: 3 } },
     });
     expect(prisma.transportBooking.create).toHaveBeenCalledWith(
@@ -358,19 +392,14 @@ describe('BookingsService', () => {
 >>>>>>> 75c823f3e6a058d97b5117338184d8471e5c2b45
   });
 
-  it('returns the first booking for a repeated idempotency key', async () => {
-    prisma.listing.findUnique.mockResolvedValue({
-      id: 'l1',
-      type: 'STAY',
-      status: 'ACTIVE',
-      currencyCode: 'ZMW',
-      partner,
-      stay: { id: 's1', roomTypes: [], rateTypes: [] },
-      escape: null,
-      transport: null,
-    });
+  it('subtracts inventory first and returns the first booking for a repeated idempotency key', async () => {
+    prisma.listing.findUnique.mockResolvedValue(stayListing());
+    prisma.stayInventory.findMany.mockResolvedValue([
+      { id: 'inv1', roomTypeId: 'rt1', date: new Date('2027-01-02T00:00:00Z'), rateOverride: null },
+    ]);
     prisma.user.findUnique.mockResolvedValue({ id: 'g1', role: 'GUEST', email: 'guest@example.com', name: 'Guest', phone: '097' });
     const existing = baseBooking({ id: 'b0' });
+    prisma.booking.create.mockRejectedValue(duplicateKeyError());
     prisma.booking.findFirst.mockResolvedValue(existing);
 
     const result = await service.create('g1', {
@@ -382,22 +411,24 @@ describe('BookingsService', () => {
     } as any);
 
     expect(result.bookingId).toBe('b0');
-    expect(prisma.booking.create).not.toHaveBeenCalled();
-    expect(prisma.stayInventory.updateMany).not.toHaveBeenCalled();
+    expect(prisma.stayInventory.update).toHaveBeenCalledWith({
+      where: { id: 'inv1' },
+      data: { availableUnits: { decrement: 1 } },
+    });
+    expect(prisma.booking.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ idempotencyKey: 'checkout-abc' }),
+      }),
+    );
   });
 
   it('rejects an idempotency key that belongs to another listing', async () => {
-    prisma.listing.findUnique.mockResolvedValue({
-      id: 'l1',
-      type: 'STAY',
-      status: 'ACTIVE',
-      currencyCode: 'ZMW',
-      partner,
-      stay: { id: 's1', roomTypes: [], rateTypes: [] },
-      escape: null,
-      transport: null,
-    });
+    prisma.listing.findUnique.mockResolvedValue(stayListing());
+    prisma.stayInventory.findMany.mockResolvedValue([
+      { id: 'inv1', roomTypeId: 'rt1', date: new Date('2027-01-02T00:00:00Z'), rateOverride: null },
+    ]);
     prisma.user.findUnique.mockResolvedValue({ id: 'g1', role: 'GUEST', email: 'guest@example.com', name: 'Guest', phone: '097' });
+    prisma.booking.create.mockRejectedValue(duplicateKeyError());
     prisma.booking.findFirst.mockResolvedValue(baseBooking({ id: 'b0', propertyId: 'other' }));
 
     await expect(
@@ -514,5 +545,24 @@ describe('BookingsService', () => {
     await expect(
       service.updateDetails('b1', 'u9', { customerName: 'Other' }),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('lets a guest without an account send the email on the hold', async () => {
+    const open = { id: 'b1', guestId: 'placeholder', status: 'PENDING', expiresAt: new Date(Date.now() + 600000) };
+    prisma.booking.findUnique.mockResolvedValue(open);
+    prisma.booking.updateMany.mockResolvedValue({ count: 1 });
+    prisma.booking.findUniqueOrThrow.mockResolvedValue(
+      baseBooking({ id: 'b1', guestId: 'placeholder', customerEmail: 'walker@example.com' }),
+    );
+
+    await expect(
+      service.updateDetails('b1', undefined, { customerEmail: 'walker@example.com' }),
+    ).resolves.toMatchObject({ customer: { email: 'walker@example.com' } });
+    expect(prisma.booking.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.not.objectContaining({ guestId: expect.anything() }),
+        data: { customerEmail: 'walker@example.com' },
+      }),
+    );
   });
 });

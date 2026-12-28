@@ -90,19 +90,20 @@ export class BookingsController {
     return this.bookingsService.getReceipt(id, user.id, user.role);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Public()
+  @UseGuards(OptionalJwtAuthGuard)
   @Patch(':id')
   @Version(['1', VERSION_NEUTRAL])
   @ApiOperation({
     summary:
-      'Change guest details on an open 10-minute hold. Only a PENDING booking that is not past its window accepts it.',
+      'Change guest details on an open 10-minute hold. A guest without an account can send the email here; it is recorded on the booking. Only a PENDING booking that is not past its window accepts it.',
   })
   updateDetails(
-    @CurrentUser() user: User,
+    @CurrentUser() user: User | null,
     @Param('id') id: string,
     @Body() dto: UpdateBookingDetailsDto,
   ) {
-    return this.bookingsService.updateDetails(id, user.id, dto);
+    return this.bookingsService.updateDetails(id, user?.id, dto);
   }
 
   @UseGuards(JwtAuthGuard)
