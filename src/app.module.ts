@@ -8,6 +8,8 @@ import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { PropertiesModule } from './properties/properties.module';
 import { BookingsModule } from './bookings/bookings.module';
+import { HostModule } from './host/host.module';
+import { AdminModule } from './admin/admin.module';
 import { PaymentsModule } from './payments/payments.module';
 import { ReviewsModule } from './reviews/reviews.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -34,6 +36,8 @@ import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor'
     UsersModule,
     PropertiesModule,
     BookingsModule,
+    HostModule,
+    AdminModule,
     PaymentsModule,
     ReviewsModule,
     NotificationsModule,

@@ -15,7 +15,7 @@ import { MtnMoneyService } from './mtn-money.service';
 import { EskrowService } from './eskrow.service';
 import { InitiatePaymentDto } from './dto/initiate-payment.dto';
 import { CreateBookingDto } from '../bookings/dto/create-booking.dto';
-import { BookingsService } from '../bookings/bookings.service';
+import { BookingPaymentService } from '../bookings/services/booking-payment.service';
 import { PayBookingDto } from './dto/pay-booking.dto';
 import { BOOKING_PAID_EVENT, OutboxService } from '../outbox/outbox.service';
 import {
@@ -48,7 +48,7 @@ export class PaymentsService {
     private airtel: AirtelMoneyService,
     private mtn: MtnMoneyService,
     private eskrow: EskrowService,
-    private bookings: BookingsService,
+    private bookings: BookingPaymentService,
     private outbox: OutboxService,
   ) {}
 

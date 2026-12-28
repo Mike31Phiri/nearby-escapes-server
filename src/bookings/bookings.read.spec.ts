@@ -1,12 +1,12 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { BookingReadService } from './booking-read.service';
+import { BookingsService } from './bookings.service';
 
-describe('BookingReadService', () => {
+describe('BookingsService read methods', () => {
   let prisma: any;
-  let service: BookingReadService;
+  let service: BookingsService;
   beforeEach(() => {
     prisma = { booking: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() }, packageBooking: { findMany: jest.fn().mockResolvedValue([]) } };
-    service = new BookingReadService(prisma);
+    service = new BookingsService(prisma);
   });
 
   it('groups bookings and returns a category-filtered page', async () => {

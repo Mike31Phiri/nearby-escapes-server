@@ -11,7 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { PropertiesService } from './properties.service';
+import { PropertiesService } from './listings.service';
 import {
   CreateEscapeRateTypeDto,
   CreateListingDto,
@@ -40,41 +40,12 @@ import { Public } from '../auth/decorators/public.decorator';
 export class PropertiesController {
   constructor(private readonly propertiesService: PropertiesService) {}
 
-  // ─── Public read ───────────────────────────────────────────────────────────
-
-  @Public()
-  @Get()
-  @ApiOperation({ summary: 'List active listings' })
-  list(@Query() query: ListingQueryDto) {
-    return this.propertiesService.list(query);
-  }
-
-  @Public()
-  @Get('discover')
-  @ApiOperation({ summary: 'Discover active listings by type and city' })
-  discover(@Query() query: ListingQueryDto) {
-    return this.propertiesService.list(query);
-  }
-
-  @Public()
-  @Get('transport-types')
-  @ApiOperation({ summary: 'List transport types and their vehicle types' })
-  getTransportTypes() {
-    return this.propertiesService.getTransportTypes();
-  }
-
-  @Public()
-  @Get('host/:hostId')
-  @ApiOperation({ summary: 'Active listings for a host user' })
-  findByHost(@Param('hostId') hostId: string) {
-    return this.propertiesService.findByHost(hostId);
-  }
-
+ 
   // ─── Partner read ──────────────────────────────────────────────────────────
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('HOST', 'ADMIN')
-  @Get('my-properties')
+  @Roles('HOST')
+  @Get('my-listings')
   @ApiBearerAuth('access-token')
   myListings(@CurrentUser() user: any, @Query('status') status?: string) {
     return this.propertiesService.myListings(user, status);
@@ -118,7 +89,7 @@ export class PropertiesController {
     return this.propertiesService.addVehicleType(transportTypeId, dto);
   }
 
-  // ─── Stay catalogue ────────────────────────────────────────────────────────
+  // ─── Stay Create ────────────────────────────────────────────────────────
 
   @Public()
   @Get(':id/stays')

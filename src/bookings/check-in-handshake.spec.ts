@@ -83,38 +83,5 @@ describe('BookingsService - Check-In', () => {
       where: { id: 'b_123' },
       data: { status: 'CHECKED_IN' },
     });
-<<<<<<< HEAD
-<<<<<<< HEAD
-
-    expect(result.checkInPending).toBe(true);
-    expect(result.message).toContain('Waiting for guest confirmation');
-    expect(prisma.payout.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: expect.objectContaining({
-          method: 'MOBILE_MONEY',
-          destinationDetails: { phoneNumber: '+260971234567' },
-          status: 'PENDING',
-        }),
-      }),
-    );
-    expect(prisma.notification.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          userId: 'guest_1',
-          type: 'CHECKED_IN',
-        }),
-      }),
-    );
   });
-
-=======
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      BOOKING_CHECKED_IN_NOTIFICATION_JOB,
-      { bookingId: 'b_123' },
-      expect.objectContaining({ jobId: 'booking-checked-in-b_123' }),
-    );
-=======
->>>>>>> 75c823f3e6a058d97b5117338184d8471e5c2b45
-  });
->>>>>>> 301cb435aec5cb80879f7dcec7170c526483ef7f
 });

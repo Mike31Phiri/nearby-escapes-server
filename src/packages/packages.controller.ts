@@ -54,22 +54,22 @@ export class PackagesController {
   }
 
   @Public()
-  @Get(':idOrSlug')
+  @Get(':id')
   @ApiOperation({ summary: 'Get a published package and its fixed inclusions' })
-  findOne(@Param('idOrSlug') idOrSlug: string) {
-    return this.packages.findPublished(idOrSlug);
+  findOne(@Param('id') id: string) {
+    return this.packages.findPublished(id);
   }
 
   @Public()
   @UseGuards(OptionalJwtAuthGuard)
-  @Post(':idOrSlug/book')
+  @Post(':id/book')
   @ApiOperation({ summary: 'Reserve every package inclusion under one 10-minute payment hold' })
   book(
     @CurrentUser() user: User | null,
-    @Param('idOrSlug') idOrSlug: string,
+    @Param('id') id: string,
     @Body() dto: BookPackageDto,
   ) {
-    return this.packages.book(user?.id, idOrSlug, dto);
+    return this.packages.book(user?.id, id, dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

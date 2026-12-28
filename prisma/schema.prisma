@@ -17,7 +17,7 @@ model User {
   password                 String
   phone                    String?
   avatar                   String?
-  role                     Role               @default(CUSTOMER)
+  role                     Role               @default(GUEST)
   isVerified               Boolean            @default(false)
   verificationStatus       VerificationStatus @default(PENDING)
   verificationCode         String?
@@ -38,13 +38,9 @@ model User {
   payouts                  Payout[]
   createdPolicies          Policy[]           @relation("CreatedPolicies")
   createdPolicyVersions    PolicyVersion[]    @relation("CreatedPolicyVersions")
-<<<<<<< HEAD
-  properties               Property[]
-=======
   partner                  Partner?
   hostApplications         HostApplication[] @relation("HostApplicationApplicant")
   reviewedHostApplications HostApplication[] @relation("HostApplicationReviewer")
->>>>>>> 75c823f3e6a058d97b5117338184d8471e5c2b45
   packagesCreated          Package[]          @relation("PackageCreator")
   packageBookings          PackageBooking[]   @relation("PackageGuest")
   reviews                  Review[]
@@ -52,22 +48,6 @@ model User {
   raisedDisputes           Dispute[]          @relation("RaisedDisputes")
 }
 
-<<<<<<< HEAD
-model Property {
-  id                String                   @id @default(uuid())
-  hostId            String
-  type              PropertyType
-  status            PropertyStatus           @default(ACTIVE)
-  name              String
-  description       String?                  @default("")
-  location          String?                  @default("")
-  currency          String                   @default("ZMW")
-  createdAt         DateTime                 @default(now())
-  updatedAt         DateTime                 @updatedAt
-  deletedAt         DateTime?
-  draftData         Json?
-  draftStep         Int?                     @default(1)
-=======
 /// One partner business profile for a host user. Listings belong to a partner.
 model Partner {
   id           String        @id @default(uuid())
@@ -107,7 +87,6 @@ model Listing {
   stay              Stay?
   escape            Escape?
   transport         Transport?
->>>>>>> 75c823f3e6a058d97b5117338184d8471e5c2b45
   bookings          Booking[]
   reviews           Review[]
   wishlistItems     WishlistItem[]
@@ -385,6 +364,7 @@ model Booking {
   refundAmount                   Int?               @default(0)
   createdAt                      DateTime           @default(now())
   updatedAt                      DateTime           @updatedAt
+  deletedAt                      DateTime?
   expiresAt                      DateTime?
   // One key per checkout attempt. A retry with the same key never takes
   // inventory twice and returns the booking from the first request.
@@ -746,6 +726,32 @@ model ActivityLog {
   actor        User?    @relation(fields: [actorId], references: [id])
 }
 
+model HostApplication {
+  id                        String                @id @default(uuid())
+  applicantId               String
+  businessName              String
+  businessType              String
+  businessRegistrationNumber String?
+  taxIdentificationNumber   String?
+  registeredAddress         String
+  contactPhone              String?
+  businessDescription       String?
+  locations                 Json?
+  documents                 Json?
+  status                    HostApplicationStatus @default(PENDING)
+  reviewNotes               String?
+  reviewedById              String?
+  reviewedAt                DateTime?
+  createdAt                 DateTime              @default(now())
+  updatedAt                 DateTime              @updatedAt
+  applicant                 User                  @relation("HostApplicationApplicant", fields: [applicantId], references: [id], onDelete: Cascade)
+  reviewedBy                User?                 @relation("HostApplicationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([applicantId, status, createdAt])
+  @@index([status, createdAt])
+  @@index([reviewedById])
+}
+
 model Dispute {
   id           String          @id @default(uuid())
   bookingId    String
@@ -831,31 +837,16 @@ model PolicyVersion {
 // ─────────────────────────────────────────────
 
 enum Role {
-  CUSTOMER
+  GUEST
   HOST
   ADMIN
   SUPER_ADMIN
 }
 
-<<<<<<< HEAD
-enum PropertyType {
-  STAY
-  EXPERIENCE
-  TRANSPORT
-}
-
-enum PropertyStatus {
-  DRAFT
-  PENDING
-  ACTIVE
-  BOOKED
-  INACTIVE
-=======
 enum HostApplicationStatus {
   PENDING
   APPROVED
   REJECTED
->>>>>>> 75c823f3e6a058d97b5117338184d8471e5c2b45
 }
 
 enum BookingType {

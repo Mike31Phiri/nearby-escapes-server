@@ -23,7 +23,7 @@ import {
   PAYMENT_FAILED_JOB,
   PAYMENT_LATE_JOB,
 } from '../queues/queues.constants';
-import { BookingsService } from '../bookings/bookings.service';
+import { BookingExpirationService } from '../bookings/services/booking-expiration.service';
 import { PackagesService } from '../packages/packages.service';
 import { BOOKING_PAID_EVENT } from '../outbox/outbox.service';
 
@@ -37,7 +37,7 @@ export class DpoService {
   constructor(
     private config: ConfigService,
     private prisma: PrismaService,
-    private bookings: BookingsService,
+    private bookings: BookingExpirationService,
     private packages: PackagesService,
     @InjectQueue(PAYMENT_EVENTS_QUEUE) private paymentQueue: Queue,
     @InjectQueue(PACKAGE_EVENTS_QUEUE) private packageQueue: Queue,

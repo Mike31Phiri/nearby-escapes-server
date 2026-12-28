@@ -97,7 +97,7 @@ function assertGuestTier(minGuests: number, maxGuests: number) {
 }
 
 @Injectable()
-export class PropertiesService {
+export class ListingsService {
   constructor(private readonly prisma: PrismaService) {}
 
   // ─── Formatting ────────────────────────────────────────────────────────────

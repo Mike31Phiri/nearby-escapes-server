@@ -21,7 +21,7 @@ import {
   PACKAGE_RECEIPT_GENERATION_JOB,
 } from '../queues/queues.constants';
 import { BookPackageDto, CreatePackageDto, PackageInclusionInputDto, UpdatePackageDto } from './dto/packages.dto';
-import { BookingAvailabilityService } from '../bookings/booking-availability.service';
+import { BookingsService } from '../bookings/bookings.service';
 import { pickRateRule, stayNights } from '../properties/pricing.util';
 
 const PACKAGE_BOOKING_LOCK_KEY = 94721531;
@@ -40,7 +40,7 @@ export class PackagesService {
     private readonly notificationQueue: Queue,
     @InjectQueue(RECEIPT_EVENTS_QUEUE)
     private readonly receiptQueue: Queue,
-    private readonly availability: BookingAvailabilityService = new BookingAvailabilityService(),
+    private readonly availability: BookingsService,
   ) {}
 
   async listPublished() {
@@ -52,16 +52,16 @@ export class PackagesService {
     return packages.map((item) => this.toPublicPackage(item));
   }
 
-  async findPublished(idOrSlug: string) {
-    return this.toPublicPackage(await this.loadPublished(idOrSlug));
+  async findPublished(id: string) {
+    return this.toPublicPackage(await this.loadPublished(id));
   }
 
-  private async loadPublished(idOrSlug: string) {
+  private async loadPublished(id: string) {
     const item = await this.prisma.package.findFirst({
       where: {
         deletedAt: null,
         status: 'PUBLISHED',
-        OR: [{ id: idOrSlug }, { slug: idOrSlug }],
+        OR: [{ id: id }, { slug: id }],
       },
       include: { inclusions: { orderBy: { sortOrder: 'asc' }, include: this.inclusionDetails() } },
     });

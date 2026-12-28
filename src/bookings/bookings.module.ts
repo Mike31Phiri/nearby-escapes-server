@@ -1,13 +1,20 @@
 import { Module } from '@nestjs/common';
-import { BookingsService } from './bookings.service';
 import { BookingsController } from './bookings.controller';
-import { BookingAvailabilityModule } from './booking-availability.module';
-import { BookingReadService } from './booking-read.service';
+import { BookingsService } from './bookings.service';
+import { BookingPaymentService } from './services/booking-payment.service';
+import { BookingExpirationService } from './services/booking-expiration.service';
+import { BookingRoleGuard } from './booking-role.guard';
 
 @Module({
-  imports: [BookingAvailabilityModule],
-  providers: [BookingsService, BookingReadService],
-  controllers: [BookingsController],
-  exports: [BookingsService],
+  controllers: [
+    BookingsController,
+  ],
+  providers: [
+    BookingsService,
+    BookingPaymentService,
+    BookingExpirationService,
+    BookingRoleGuard,
+  ],
+  exports: [BookingsService, BookingPaymentService, BookingExpirationService, BookingRoleGuard],
 })
 export class BookingsModule {}
