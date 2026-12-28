@@ -3,7 +3,28 @@ import {
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { BookingsService } from './bookings.service';
+
+const duplicateKeyError = () =>
+  new Prisma.PrismaClientKnownRequestError('duplicate key', {
+    code: 'P2002',
+    clientVersion: 'test',
+  });
+
+const stayListing = () => ({
+  id: 'l1',
+  type: 'STAY',
+  currencyCode: 'ZMW',
+  partner,
+  stay: {
+    id: 's1',
+    roomTypes: [{ id: 'rt1', name: 'Cabin', maxGuests: 4, baseRate: 10000 }],
+    rateTypes: [],
+  },
+  escape: null,
+  transport: null,
+});
 
 const partner = {
   userId: 'h1',
@@ -254,19 +275,14 @@ describe('BookingsService', () => {
     );
   });
 
-  it('returns the first booking for a repeated idempotency key', async () => {
-    prisma.listing.findUnique.mockResolvedValue({
-      id: 'l1',
-      type: 'STAY',
-      status: 'ACTIVE',
-      currencyCode: 'ZMW',
-      partner,
-      stay: { id: 's1', roomTypes: [], rateTypes: [] },
-      escape: null,
-      transport: null,
-    });
+  it('subtracts inventory first and returns the first booking for a repeated idempotency key', async () => {
+    prisma.listing.findUnique.mockResolvedValue(stayListing());
+    prisma.stayInventory.findMany.mockResolvedValue([
+      { id: 'inv1', roomTypeId: 'rt1', date: new Date('2027-01-02T00:00:00Z'), rateOverride: null },
+    ]);
     prisma.user.findUnique.mockResolvedValue({ id: 'g1', role: 'GUEST', email: 'guest@example.com', name: 'Guest', phone: '097' });
     const existing = baseBooking({ id: 'b0' });
+    prisma.booking.create.mockRejectedValue(duplicateKeyError());
     prisma.booking.findFirst.mockResolvedValue(existing);
 
     const result = await service.create('g1', {
@@ -278,22 +294,24 @@ describe('BookingsService', () => {
     } as any);
 
     expect(result.bookingId).toBe('b0');
-    expect(prisma.booking.create).not.toHaveBeenCalled();
-    expect(prisma.stayInventory.updateMany).not.toHaveBeenCalled();
+    expect(prisma.stayInventory.update).toHaveBeenCalledWith({
+      where: { id: 'inv1' },
+      data: { availableUnits: { decrement: 1 } },
+    });
+    expect(prisma.booking.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ idempotencyKey: 'checkout-abc' }),
+      }),
+    );
   });
 
   it('rejects an idempotency key that belongs to another listing', async () => {
-    prisma.listing.findUnique.mockResolvedValue({
-      id: 'l1',
-      type: 'STAY',
-      status: 'ACTIVE',
-      currencyCode: 'ZMW',
-      partner,
-      stay: { id: 's1', roomTypes: [], rateTypes: [] },
-      escape: null,
-      transport: null,
-    });
+    prisma.listing.findUnique.mockResolvedValue(stayListing());
+    prisma.stayInventory.findMany.mockResolvedValue([
+      { id: 'inv1', roomTypeId: 'rt1', date: new Date('2027-01-02T00:00:00Z'), rateOverride: null },
+    ]);
     prisma.user.findUnique.mockResolvedValue({ id: 'g1', role: 'GUEST', email: 'guest@example.com', name: 'Guest', phone: '097' });
+    prisma.booking.create.mockRejectedValue(duplicateKeyError());
     prisma.booking.findFirst.mockResolvedValue(baseBooking({ id: 'b0', propertyId: 'other' }));
 
     await expect(

@@ -146,24 +146,10 @@ export class BookingsService {
 
     const booking = await this.prisma
       .$transaction(async (tx) => {
-        // A retried request must not deduct inventory twice or make a second
-        // booking. A match on guest id and idempotency key returns the booking
-        // that the first request already holds.
-        if (idempotencyKey) {
-          const existing = await tx.booking.findFirst({
-            where: { guestId: guestUserId!, idempotencyKey },
-            include: BOOKING_RESPONSE_INCLUDE,
-          });
-          if (existing) {
-            if (existing.propertyId !== listing.id) {
-              throw new ConflictException(
-                'This idempotency key belongs to a booking for another listing.',
-              );
-            }
-            return existing;
-          }
-        }
-
+        // No check comes first. This transaction subtracts the inventory, then
+        // writes the booking row with its idempotency key. The unique index on
+        // guest id and key decides a retry, and a retry rolls back the
+        // subtraction above.
         let amount = 0;
         let stayBookingData: any = null;
         let experienceBookingData: any = null;
@@ -375,6 +361,8 @@ export class BookingsService {
         const count = await tx.booking.count();
         const bookingRef = `NE-${year}-${String(count + 1).padStart(4, '0')}`;
 
+        // The booking row carries the idempotency key. A second row with the
+        // same guest id and key cannot be written, so the database rejects it.
         const createdBooking = await tx.booking.create({
           data: {
             bookingRef,
@@ -415,9 +403,8 @@ export class BookingsService {
         });
       })
       .catch(async (err: any) => {
-        // Two identical requests can pass the check together. The unique index
-        // lets only one write. The loser rolls back its inventory deduction and
-        // returns the winner's booking.
+        // A retry hits the unique index. Its transaction rolled back, so its
+        // inventory subtraction is undone. Return the booking that won.
         if (
           idempotencyKey &&
           err instanceof Prisma.PrismaClientKnownRequestError &&
@@ -427,7 +414,14 @@ export class BookingsService {
             where: { guestId: guestUserId!, idempotencyKey },
             include: BOOKING_RESPONSE_INCLUDE,
           });
-          if (existing) return existing;
+          if (existing) {
+            if (existing.propertyId !== listing.id) {
+              throw new ConflictException(
+                'This idempotency key belongs to a booking for another listing.',
+              );
+            }
+            return existing;
+          }
         }
         throw err;
       });
