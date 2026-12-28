@@ -4,11 +4,13 @@ jest.mock('@nestjs/bullmq', () => ({
 
 import { BookingsService } from './bookings.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { BOOKING_CHECKED_IN_NOTIFICATION_JOB } from '../queues/queues.constants';
 
-describe('BookingsService - 2-Step Check-In Handshake', () => {
+describe('BookingsService - Check-In', () => {
   let service: BookingsService;
   let prisma: any;
-  let notifications: any;
+  let notificationQueue: any;
+  let receiptQueue: any;
 
   beforeEach(() => {
     prisma = {
@@ -47,13 +49,12 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
         stayInventory: { updateMany: jest.fn() },
       }),
     );
-    notifications = {
-      sendBookingStatusUpdate: jest.fn(),
-    };
+    notificationQueue = { add: jest.fn().mockResolvedValue(undefined) };
+    receiptQueue = { add: jest.fn().mockResolvedValue(undefined) };
     service = new BookingsService(
       prisma as PrismaService,
-      notifications as any,
-      { add: jest.fn() } as any,
+      notificationQueue as any,
+      receiptQueue as any,
     );
   });
 
@@ -87,11 +88,15 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
     prisma.booking.findFirst.mockResolvedValue(mockBooking);
     prisma.user.findUnique.mockResolvedValue({ id: 'host_1', role: 'HOST' });
 
-    const result = await service.checkIn('b_123', 'host_1', {
-      invoiceNumber: 'INV-001',
-      payoutMethod: 'MOBILE_MONEY',
-      payoutDestination: { phoneNumber: '+260971234567' },
+    const result = await service.checkIn('b_123', 'host_1');
+
+    expect(result.status).toBe('CHECKED_IN');
+    expect(result.message).toContain('Check-in completed');
+    expect(prisma.booking.update).toHaveBeenCalledWith({
+      where: { id: 'b_123' },
+      data: { status: 'CHECKED_IN' },
     });
+<<<<<<< HEAD
 
     expect(result.checkInPending).toBe(true);
     expect(result.message).toContain('Waiting for guest confirmation');
@@ -114,4 +119,12 @@ describe('BookingsService - 2-Step Check-In Handshake', () => {
     );
   });
 
+=======
+    expect(notificationQueue.add).toHaveBeenCalledWith(
+      BOOKING_CHECKED_IN_NOTIFICATION_JOB,
+      { bookingId: 'b_123' },
+      expect.objectContaining({ jobId: 'booking-checked-in-b_123' }),
+    );
+  });
+>>>>>>> 301cb435aec5cb80879f7dcec7170c526483ef7f
 });

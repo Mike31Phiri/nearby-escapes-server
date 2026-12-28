@@ -37,12 +37,11 @@ describe('NotificationsController', () => {
   it('delegates read, read-all, and dismiss actions', async () => {
     await controller.markRead(user, 'n1');
     await controller.markAllReadPost(user);
-    await controller.markAllReadPatch(user);
     await controller.dismiss(user, 'n1');
 
     expect(calls.markAsRead).toHaveBeenCalledWith('u1', 'n1');
-    expect(calls.markAllAsRead).toHaveBeenCalledTimes(2);
-    expect(calls.markAllAsRead).toHaveBeenLastCalledWith('u1');
+    expect(calls.markAllAsRead).toHaveBeenCalledTimes(1);
+    expect(calls.markAllAsRead).toHaveBeenCalledWith('u1');
     expect(calls.deleteNotification).toHaveBeenCalledWith('u1', 'n1');
   });
 });

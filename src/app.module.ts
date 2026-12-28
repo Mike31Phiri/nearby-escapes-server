@@ -18,7 +18,7 @@ import { ZohoModule } from './zoho/zoho.module';
 import { PoliciesModule } from './policies/policies.module';
 import { DisputesModule } from './disputes/disputes.module';
 import { QueuesModule } from './queues/queues.module';
-import { InvoicesModule } from './invoices/invoices.module';
+import { ReceiptsModule } from './receipts/receipts.module';
 import { PackagesModule } from './packages/packages.module';
 import { HomeModule } from './home/home.module';
 import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor';
@@ -42,7 +42,7 @@ import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor'
     PoliciesModule,
     DisputesModule,
     QueuesModule,
-    InvoicesModule,
+    ReceiptsModule,
     PackagesModule,
     HomeModule,
   ],

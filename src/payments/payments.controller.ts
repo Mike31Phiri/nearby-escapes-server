@@ -1,9 +1,7 @@
 import {
   Controller,
   Post,
-  Get,
   Body,
-  Param,
   HttpCode,
   HttpStatus,
   UseGuards,
@@ -55,21 +53,6 @@ export class PaymentsController {
   async verifyDpoPayment(
     @CurrentUser() user: User,
     @Body('transToken') transToken: string,
-  ): Promise<Record<string, unknown>> {
-    return this.dpoService.verifyPayment(transToken, user) as Promise<
-      Record<string, unknown>
-    >;
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Get('dpo/verify/:transToken')
-  @Version(['1', VERSION_NEUTRAL])
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Verify DPO transaction status (GET alias)' })
-  @ApiBearerAuth('access-token')
-  async verifyDpoPaymentGet(
-    @CurrentUser() user: User,
-    @Param('transToken') transToken: string,
   ): Promise<Record<string, unknown>> {
     return this.dpoService.verifyPayment(transToken, user) as Promise<
       Record<string, unknown>

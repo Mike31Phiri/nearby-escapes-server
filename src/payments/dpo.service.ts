@@ -7,14 +7,23 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
 import { CreateTokenDto } from './dto/create-token.dto';
 import { PaymentStatus, Prisma } from '@prisma/client';
 import axios from 'axios';
 import type { User } from '@prisma/client';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
-import { PAYMENT_EVENTS_QUEUE, PAYMENT_CALLBACK_JOB } from '../queues/queues.constants';
+import {
+  BOOKING_CONFIRM_PAID_JOB,
+  BOOKING_EVENTS_QUEUE,
+  NOTIFICATION_EVENTS_QUEUE,
+  PACKAGE_CONFIRM_PAID_JOB,
+  PACKAGE_EVENTS_QUEUE,
+  PACKAGE_PAYMENT_FAILED_JOB,
+  PAYMENT_CALLBACK_JOB,
+  PAYMENT_EVENTS_QUEUE,
+  PAYMENT_FAILED_JOB,
+} from '../queues/queues.constants';
 import { BookingsService } from '../bookings/bookings.service';
 import { PackagesService } from '../packages/packages.service';
 
@@ -28,10 +37,13 @@ export class DpoService {
   constructor(
     private config: ConfigService,
     private prisma: PrismaService,
-    private notifications: NotificationsService,
     private bookings: BookingsService,
     private packages: PackagesService,
     @InjectQueue(PAYMENT_EVENTS_QUEUE) private paymentQueue: Queue,
+    @InjectQueue(BOOKING_EVENTS_QUEUE) private bookingQueue: Queue,
+    @InjectQueue(PACKAGE_EVENTS_QUEUE) private packageQueue: Queue,
+    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
+    private notificationQueue: Queue,
   ) {
     this.dpoApiUrl = 'https://secure.directpay.online/directtrade/TPG';
     this.companyToken = config.get<string>('DPO_COMPANY_TOKEN') || '';
@@ -258,15 +270,11 @@ export class DpoService {
 
     const payment = await this.prisma.payment.findFirst({
       where: { providerRef: transToken },
-      include: {
-        booking: true,
-      },
     });
 
     if (!payment) {
       const packagePayment = await this.prisma.packagePayment.findFirst({
         where: { providerRef: transToken },
-        include: { packageBooking: true },
       });
       if (packagePayment) {
         await this.processPackageCallback(packagePayment, payload);
@@ -277,35 +285,15 @@ export class DpoService {
     }
 
     const isSuccessful = status === 'SUCCESSFUL' || status === '000';
-    const newStatus: PaymentStatus = isSuccessful ? 'PAID' : 'UNPAID';
 
     const now = new Date();
-    const transition = await this.prisma.$transaction(async (tx) => {
+    // The payment service writes only the Payment table. The booking worker
+    // writes the booking row, then adds the notification and receipt jobs.
+    const recorded = await this.prisma.$transaction(async (tx) => {
       const currentPayment = await tx.payment.findUniqueOrThrow({
         where: { id: payment.id },
       });
-      const currentBooking = await tx.booking.findUnique({
-          where: { id: payment.bookingId },
-          select: { status: true, paymentStatus: true },
-        });
-      if (currentPayment.status === 'PAID') {
-        return currentBooking?.status === 'CONFIRMED' && currentBooking.paymentStatus === 'PAID'
-          ? ('paid' as const)
-          : ('late-paid' as const);
-      }
-      if (!isSuccessful && currentBooking?.status !== 'PENDING') {
-        return 'booking-not-pending' as const;
-      }
-
-      const bookingTransition = isSuccessful
-        ? await this.bookings.confirmPaidFromGateway(
-            tx,
-            payment.bookingId,
-            now,
-          )
-        : { count: 1 };
-
-      const accepted = bookingTransition.count === 1;
+      if (currentPayment.status === 'PAID') return false;
       await tx.payment.update({
         where: { id: payment.id },
         data: {
@@ -316,27 +304,31 @@ export class DpoService {
           paidAt: isSuccessful ? now : null,
         },
       });
-
-      if (isSuccessful && accepted) return 'paid' as const;
-      if (isSuccessful) return 'late-paid' as const;
-      if (!isSuccessful && accepted) return 'failed' as const;
-      return 'booking-not-pending' as const;
+      return true;
     });
 
-    if (transition === 'paid') {
-      await this.notifications.enqueueBookingPaid(payment.bookingId);
-      await this.notifications.enqueueInvoiceGeneration(payment.bookingId);
-    } else if (transition === 'late-paid') {
-      this.logger.error(
-        `Successful payment ${transToken} arrived after booking ${payment.bookingId} was no longer pending; it needs refund/reconciliation.`,
+    if (isSuccessful) {
+      // A repeat add uses the same jobId. The worker ignores a booking that is
+      // already confirmed.
+      await this.bookingQueue.add(
+        BOOKING_CONFIRM_PAID_JOB,
+        {
+          bookingId: payment.bookingId,
+          paidAt: now.toISOString(),
+          transToken,
+        },
+        { jobId: `booking-confirm-paid-${payment.bookingId}` },
       );
-      await this.notifications.enqueueLatePayment(payment.bookingId);
-    } else if (transition === 'failed') {
-      await this.notifications.enqueuePaymentFailed(payment.bookingId);
+    } else if (recorded) {
+      await this.notificationQueue.add(
+        PAYMENT_FAILED_JOB,
+        { bookingId: payment.bookingId },
+        { jobId: `failed-notification-${payment.bookingId}` },
+      );
     }
 
     this.logger.log(
-      `Payment ${transToken} recorded as ${newStatus}; transition=${transition}`,
+      `Payment ${transToken} recorded as ${isSuccessful ? 'PAID' : 'UNPAID'}; recorded=${recorded}`,
     );
   }
 
@@ -344,53 +336,42 @@ export class DpoService {
     const { transToken, status } = payload;
     const isSuccessful = status === 'SUCCESSFUL' || status === '000';
     const now = new Date();
-    const transition = await this.prisma.$transaction(async (tx) => {
+    const recorded = await this.prisma.$transaction(async (tx) => {
       const currentPayment = await tx.packagePayment.findUniqueOrThrow({
         where: { id: packagePayment.id },
       });
-      const currentBooking = await tx.packageBooking.findUnique({
-        where: { id: packagePayment.packageBookingId },
-        select: { status: true, paymentStatus: true },
-      });
-      if (currentPayment.status === 'PAID') {
-        return currentBooking?.status === 'CONFIRMED' && currentBooking.paymentStatus === 'PAID'
-          ? ('paid' as const)
-          : ('late-paid' as const);
-      }
-      if (!isSuccessful && currentBooking?.status !== 'PENDING') {
-        return 'booking-not-pending' as const;
-      }
-
-      const result = isSuccessful
-        ? await this.packages.confirmPaidFromGateway(
-            tx,
-            packagePayment.packageBookingId,
-            now,
-          )
-        : { count: 1 };
+      if (currentPayment.status === 'PAID') return false;
       await tx.packagePayment.update({
         where: { id: packagePayment.id },
         data: {
           status: isSuccessful ? 'PAID' : 'UNPAID',
-          method: payload.paymentMethod || payload.paymentType || payload.method || undefined,
+          method:
+            payload.paymentMethod || payload.paymentType || payload.method || undefined,
           providerDetails: payload,
           paidAt: isSuccessful ? now : null,
         },
       });
-      if (isSuccessful && result.count === 1) return 'paid' as const;
-      if (isSuccessful) return 'late-paid' as const;
-      if (currentBooking?.status === 'PENDING') return 'failed' as const;
-      return 'booking-not-pending' as const;
+      return true;
     });
 
-    if (transition === 'paid') {
-      await this.notifications.enqueuePackageBookingPaid(packagePayment.packageBookingId);
-      await this.notifications.enqueuePackageInvoiceGeneration(packagePayment.packageBookingId);
-    } else if (transition === 'late-paid') {
-      this.logger.error(`Successful payment ${transToken} arrived after package booking ${packagePayment.packageBooking.bookingRef} expired.`);
-      await this.notifications.enqueuePackageLatePayment(packagePayment.packageBookingId);
-    } else if (transition === 'failed') {
-      await this.notifications.enqueuePackagePaymentFailed(packagePayment.packageBookingId);
+    if (isSuccessful) {
+      await this.packageQueue.add(
+        PACKAGE_CONFIRM_PAID_JOB,
+        {
+          packageBookingId: packagePayment.packageBookingId,
+          paidAt: now.toISOString(),
+          transToken,
+        },
+        { jobId: `package-confirm-paid-${packagePayment.packageBookingId}` },
+      );
+    } else if (recorded) {
+      await this.notificationQueue.add(
+        PACKAGE_PAYMENT_FAILED_JOB,
+        { packageBookingId: packagePayment.packageBookingId },
+        {
+          jobId: `package-failed-notification-${packagePayment.packageBookingId}`,
+        },
+      );
     }
   }
 

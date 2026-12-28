@@ -14,16 +14,16 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { BookingsService } from './bookings.service';
-import { CreateBookingDto, CancelBookingDto } from './dto/create-booking.dto';
+import { CreateBookingDto } from './dto/create-booking.dto';
 import {
   GuestBookingsGroupedDto,
   GuestBookingItemDto,
   GetGuestBookingsQueryDto,
 } from './dto/guest-bookings.dto';
 import {
-  HostCancelReservationDto,
-  HostCancelReservationResponseDto,
-} from './dto/host-cancel.dto';
+  CancelBookingDto,
+  CancelBookingResponseDto,
+} from './dto/cancel-booking.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -59,16 +59,6 @@ export class BookingsController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('my-trips')
-  @ApiOperation({ summary: 'Alias for grouped user bookings (upcoming, active, recents)' })
-  @ApiResponse({ status: 200, type: GuestBookingsGroupedDto })
-  myTrips(
-    @CurrentUser() user: User,
-  ): Promise<GuestBookingsGroupedDto> {
-    return this.bookingsService.getGuestBookingsGrouped(user.id);
-  }
-
-  @UseGuards(JwtAuthGuard)
   @Get()
   @ApiOperation({ summary: "User's bookings with optional category filtering (upcoming, active, recent, all)" })
   @ApiResponse({ status: 200, type: [GuestBookingItemDto] })
@@ -92,16 +82,22 @@ export class BookingsController {
   @UseGuards(JwtAuthGuard)
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: '4.1 Cancel reservation by booking ID and reopen inventory' })
-  @ApiResponse({ status: 200, type: HostCancelReservationResponseDto })
-  async cancel(
+  @ApiOperation({
+    summary:
+      'Cancel a booking and reopen inventory. The guest, the host, or an admin can call it; the actor is taken from the token and written to the logs. :id accepts the booking id or the booking reference.',
+  })
+  @ApiResponse({ status: 200, type: CancelBookingResponseDto })
+  cancel(
     @CurrentUser() user: User,
     @Param('id') id: string,
-    @Body() dto?: HostCancelReservationDto & CancelBookingDto,
+    @Body() dto?: CancelBookingDto,
   ) {
+<<<<<<< HEAD
     if (user.role === 'HOST' || user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
       return this.bookingsService.hostCancel(id, user.id, dto?.reason);
     }
+=======
+>>>>>>> 301cb435aec5cb80879f7dcec7170c526483ef7f
     return this.bookingsService.cancel(id, user.id, dto?.reason);
   }
 
@@ -118,22 +114,34 @@ export class BookingsController {
   @Post(':id/check-in')
   @Version(['1', VERSION_NEUTRAL])
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Host initiates guest check-in (triggers guest confirmation request)' })
+  @ApiOperation({
+    summary:
+      'Host checks in a booking. :id accepts the booking id or the booking reference.',
+  })
   checkIn(
     @CurrentUser() user: User,
-    @Param('id') id: string,
-    @Body() dto: ConfirmCheckInDto,
+    @Param('id') idOrBookingRef: string,
   ) {
+<<<<<<< HEAD
     return this.bookingsService.checkIn(id, user.id, dto);
+=======
+    return this.bookingsService.checkIn(idOrBookingRef, user.id);
+>>>>>>> 301cb435aec5cb80879f7dcec7170c526483ef7f
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('HOST', 'ADMIN')
   @Post(':id/check-out')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Host confirms guest check-out (reopens inventory immediately)' })
-  checkOut(@CurrentUser() user: User, @Param('id') id: string) {
-    return this.bookingsService.checkOut(id, user.id);
+  @ApiOperation({
+    summary:
+      'Host confirms guest check-out (reopens inventory immediately). :id accepts the booking id or the booking reference.',
+  })
+  checkOut(
+    @CurrentUser() user: User,
+    @Param('id') idOrBookingRef: string,
+  ) {
+    return this.bookingsService.checkOut(idOrBookingRef, user.id);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

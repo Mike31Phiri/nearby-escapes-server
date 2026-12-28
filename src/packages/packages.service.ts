@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -9,8 +10,16 @@ import { Cron } from '@nestjs/schedule';
 import { PackageInclusionType, Prisma } from '@prisma/client';
 import { Queue } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
-import { BOOKING_EVENTS_QUEUE, PACKAGE_HOLD_EXPIRED_JOB } from '../queues/queues.constants';
+import {
+  PACKAGE_EVENTS_QUEUE,
+  NOTIFICATION_EVENTS_QUEUE,
+  RECEIPT_EVENTS_QUEUE,
+  PACKAGE_CONFIRMED_NOTIFICATION_JOB,
+  PACKAGE_HOLD_EXPIRED_JOB,
+  PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
+  PACKAGE_PAYMENT_LATE_JOB,
+  PACKAGE_RECEIPT_GENERATION_JOB,
+} from '../queues/queues.constants';
 import { BookPackageDto, CreatePackageDto, PackageInclusionInputDto, UpdatePackageDto } from './dto/packages.dto';
 import { BookingAvailabilityService } from '../bookings/booking-availability.service';
 
@@ -21,10 +30,15 @@ const LUSAKA_OFFSET = '+02:00';
 /** Coordinates package booking workflows using shared booking capacity checks. */
 @Injectable()
 export class PackagesService {
+  private readonly logger = new Logger(PackagesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
-    private readonly notifications: NotificationsService,
-    @InjectQueue(BOOKING_EVENTS_QUEUE) private readonly bookingQueue: Queue,
+    @InjectQueue(PACKAGE_EVENTS_QUEUE) private readonly packageQueue: Queue,
+    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
+    private readonly notificationQueue: Queue,
+    @InjectQueue(RECEIPT_EVENTS_QUEUE)
+    private readonly receiptQueue: Queue,
     private readonly availability: BookingAvailabilityService = new BookingAvailabilityService(),
   ) {}
 
@@ -279,8 +293,16 @@ export class PackagesService {
           });
           if (!activeExperience || !slot) throw new ConflictException(`The included experience ${inclusion.title} or its slot is no longer active.`);
           const dayStart = new Date(`${itemDate}T00:00:00.000Z`);
-          const localStart = new Date(`${itemDate}T${slot.startTime}:00.000${LUSAKA_OFFSET}`);
-          await this.availability.checkExperienceCapacity(tx, exp.id, slot.id, dayStart, dto.guests, now, localStart);
+          await this.availability.checkExperienceCapacity(
+            tx,
+            exp.id,
+            slot.id,
+            dayStart,
+            dto.guests,
+            now,
+            (startTime: string) =>
+              new Date(`${itemDate}T${startTime}:00.000${LUSAKA_OFFSET}`),
+          );
           data.experienceBooking = { create: { experienceId: exp.id, experienceSlotId: slot.id, date: dayStart, guests: dto.guests, ratePerGuest: exp.rate } };
         } else {
           const transport = inclusion.transport;
@@ -315,7 +337,7 @@ export class PackagesService {
       });
     });
 
-    await this.bookingQueue.add(
+    await this.packageQueue.add(
       PACKAGE_HOLD_EXPIRED_JOB,
       { packageBookingId: booking.id },
       { jobId: `package-hold-expiry-${booking.id}`, delay: Math.max(0, expiresAt.getTime() - Date.now()) },
@@ -413,7 +435,13 @@ export class PackagesService {
       });
       return true;
     });
-    if (expired) await this.notifications.enqueuePackageHoldExpired(packageBookingId);
+    if (expired) {
+      await this.notificationQueue.add(
+        PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
+        { packageBookingId },
+        { jobId: `package-hold-expired-notification-${packageBookingId}` },
+      );
+    }
     return expired;
   }
 
@@ -427,12 +455,29 @@ export class PackagesService {
     for (const booking of expired) await this.expireHold(booking.id);
   }
 
-  async confirmPaidFromGateway(tx: any, packageBookingId: string, paidAt: Date) {
-    const transition = await tx.packageBooking.updateMany({
-      where: { id: packageBookingId, status: 'PENDING', expiresAt: { gt: paidAt } },
-      data: { status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null },
+  /**
+   * Confirms one paid package booking and its component bookings. The payment
+   * worker adds the job after it writes the payment row. This worker writes the
+   * package booking row, then adds one notification job and one receipt job.
+   */
+  async confirmPaid(packageBookingId: string, paidAt: Date): Promise<void> {
+    const booking = await this.prisma.packageBooking.findUnique({
+      where: { id: packageBookingId },
+      select: {
+        bookingRef: true,
+        guestId: true,
+        status: true,
+        paymentStatus: true,
+      },
     });
-    if (transition.count === 1) {
+    if (!booking) return;
+
+    const confirmed = await this.prisma.$transaction(async (tx) => {
+      const transition = await tx.packageBooking.updateMany({
+        where: { id: packageBookingId, status: 'PENDING', expiresAt: { gt: paidAt } },
+        data: { status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null },
+      });
+      if (transition.count !== 1) return false;
       const expectedItems = await tx.booking.count({ where: { packageBookingId } });
       const confirmedItems = await tx.booking.updateMany({
         where: { packageBookingId, status: 'PENDING', expiresAt: { gt: paidAt } },
@@ -441,13 +486,44 @@ export class PackagesService {
       if (confirmedItems.count !== expectedItems) {
         throw new ConflictException('Not all package inclusions could be confirmed atomically.');
       }
+      return true;
+    });
+
+    if (confirmed) {
+      await this.notificationQueue.add(
+        PACKAGE_CONFIRMED_NOTIFICATION_JOB,
+        {
+          packageBookingId,
+          bookingRef: booking.bookingRef,
+          guestId: booking.guestId,
+        },
+        { jobId: `package-confirmed-notification-${packageBookingId}` },
+      );
+      await this.receiptQueue.add(
+        PACKAGE_RECEIPT_GENERATION_JOB,
+        { packageBookingId, bookingRef: booking.bookingRef },
+        { jobId: `package-receipt-${packageBookingId}` },
+      );
+      return;
     }
-    return transition;
+
+    if (booking.status === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
+      return;
+    }
+
+    this.logger.error(
+      `Payment for package booking ${booking.bookingRef} arrived after the hold closed; it needs refund or reconciliation.`,
+    );
+    await this.notificationQueue.add(
+      PACKAGE_PAYMENT_LATE_JOB,
+      { packageBookingId },
+      { jobId: `package-late-payment-${packageBookingId}` },
+    );
   }
 
   private async validateInclusions(items: PackageInclusionInputDto[]) {
     const propertyIds = new Set(items.map((item) => item.propertyId));
-    if (propertyIds.size < 2) throw new BadRequestException('A package must include at least two different properties.');
+    if (propertyIds.size < 2) throw new BadRequestException('A package must include at least two different listings.');
     const normalized: Prisma.PackageInclusionCreateWithoutPackageInput[] = [];
     for (let index = 0; index < items.length; index++) {
       const item = items[index];

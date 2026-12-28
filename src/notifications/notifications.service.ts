@@ -1,26 +1,8 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
-import * as nodemailer from 'nodemailer';
-import { Resend } from 'resend';
+import { MailService } from '../mail/mail.service';
 import { NotificationType } from '@prisma/client';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
-import {
-  NOTIFICATION_EVENTS_QUEUE,
-  PAYMENT_FAILED_JOB,
-  PAYMENT_LATE_JOB,
-  PAYMENT_SUCCEEDED_JOB,
-  INVOICE_EVENTS_QUEUE,
-  EMAIL_EVENTS_QUEUE,
-  BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
-  INVOICE_READY_NOTIFICATION_JOB,
-  PACKAGE_PAYMENT_SUCCEEDED_JOB,
-  PACKAGE_PAYMENT_FAILED_JOB,
-  PACKAGE_PAYMENT_LATE_JOB,
-  PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
-  PACKAGE_INVOICE_READY_JOB,
-} from '../queues/queues.constants';
 
 // ─── Action label map (frontend relies on this) ───────────────────────────────
 const ACTION_LABELS: Record<string, string> = {
@@ -42,105 +24,13 @@ const ACTION_LABELS: Record<string, string> = {
 
 @Injectable()
 export class NotificationsService {
-  private transporter!: nodemailer.Transporter;
-  private resendClient: Resend | null = null;
   private readonly logger = new Logger(NotificationsService.name);
 
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
-    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
-    private readonly notificationQueue: Queue,
-    @InjectQueue(INVOICE_EVENTS_QUEUE)
-    private readonly invoiceQueue: Queue,
-    @InjectQueue(EMAIL_EVENTS_QUEUE)
-    private readonly emailQueue: Queue,
-  ) {
-    if (config.get<string>('NODE_ENV') !== 'production') {
-      this.logger.log(
-        'Email delivery is disabled outside production; auth codes and reset links will be logged for local development.',
-      );
-      return;
-    }
-
-    const rawApiKey =
-      config.get<string>('RESEND_API_KEY') ||
-      config.get<string>('MAIL_PASS') ||
-      process.env.RESEND_API_KEY ||
-      process.env.MAIL_PASS;
-    const resendApiKey = rawApiKey?.trim().replace(/^["']|["']$/g, '');
-    const host = (config.get<string>('MAIL_HOST') || 'smtp.gmail.com').trim();
-    const port = Number(config.get('MAIL_PORT')) || 587;
-    const user = (config.get<string>('MAIL_USER') || '').trim();
-    const pass = (config.get<string>('MAIL_PASS') || '')
-      .trim()
-      .replace(/^["']|["']$/g, '');
-
-    if (resendApiKey?.startsWith('re_')) {
-      this.resendClient = new Resend(resendApiKey);
-      this.logger.log(
-        `Resend client initialized (${resendApiKey.substring(0, 7)}...)`,
-      );
-    } else {
-      this.logger.log(`Using SMTP email transporter (${host}:${port})`);
-    }
-
-    this.transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: port === 465,
-      auth: {
-        user,
-        pass,
-      },
-      tls: { rejectUnauthorized: false },
-    });
-
-    this.transporter.verify((err) => {
-      if (err) this.logger.error(`Mail transporter error: ${err.message}`);
-      else this.logger.log('Mail transporter ready');
-    });
-  }
-
-  async enqueueBookingPaid(bookingId: string) {
-    await this.notificationQueue.add(
-      PAYMENT_SUCCEEDED_JOB,
-      { bookingId },
-      { jobId: `paid-notification-${bookingId}` },
-    );
-  }
-
-  async enqueuePackageBookingPaid(packageBookingId: string) {
-    await this.notificationQueue.add(
-      PACKAGE_PAYMENT_SUCCEEDED_JOB,
-      { packageBookingId },
-      { jobId: `package-paid-notification-${packageBookingId}` },
-    );
-  }
-
-  async enqueuePackagePaymentFailed(packageBookingId: string) {
-    await this.notificationQueue.add(
-      PACKAGE_PAYMENT_FAILED_JOB,
-      { packageBookingId },
-      { jobId: `package-failed-notification-${packageBookingId}` },
-    );
-  }
-
-  async enqueuePackageLatePayment(packageBookingId: string) {
-    await this.notificationQueue.add(
-      PACKAGE_PAYMENT_LATE_JOB,
-      { packageBookingId },
-      { jobId: `package-late-payment-${packageBookingId}` },
-    );
-  }
-
-  async enqueuePackageHoldExpired(packageBookingId: string) {
-    await this.notificationQueue.add(
-      PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
-      { packageBookingId },
-      { jobId: `package-hold-expired-notification-${packageBookingId}` },
-    );
-  }
+    private readonly mail: MailService,
+  ) {}
 
   async processPackageBookingPaid(packageBookingId: string) {
     const booking = await this.prisma.packageBooking.findUnique({
@@ -203,22 +93,6 @@ export class NotificationsService {
       { actionUrl: '/packages', actionLabel: 'Browse Packages', metadata: { bookingRef: booking.bookingRef } });
   }
 
-  async enqueuePaymentFailed(bookingId: string) {
-    await this.notificationQueue.add(
-      PAYMENT_FAILED_JOB,
-      { bookingId },
-      { jobId: `failed-notification-${bookingId}` },
-    );
-  }
-
-  async enqueueLatePayment(bookingId: string) {
-    await this.notificationQueue.add(
-      PAYMENT_LATE_JOB,
-      { bookingId },
-      { jobId: `late-payment-${bookingId}` },
-    );
-  }
-
   async processLatePayment(bookingId: string) {
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
@@ -232,232 +106,6 @@ export class NotificationsService {
       'Your payment arrived after the inventory hold expired, so the booking remains cancelled. Please contact support to arrange reconciliation.',
       { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef } },
     );
-  }
-
-  async enqueueHoldExpired(bookingId: string) {
-    await this.notificationQueue.add(
-      BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
-      { bookingId },
-      { jobId: `hold-expired-notification-${bookingId}` },
-    );
-  }
-
-  async enqueueInvoiceReadyNotification(bookingId: string) {
-    await this.notificationQueue.add(
-      INVOICE_READY_NOTIFICATION_JOB,
-      { bookingId },
-      { jobId: `invoice-ready-notification-${bookingId}` },
-    );
-  }
-
-  async processInvoiceReady(bookingId: string, invoiceNumber?: string) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { guest: true, host: true, property: true },
-    });
-    if (!booking) return;
-    const invoiceLabel = invoiceNumber ? ` Invoice ${invoiceNumber} is ready.` : ' Your invoice is ready.';
-    await Promise.all([
-      this.push(
-        booking.guestId,
-        'BOOKING_CONFIRMED',
-        `Check-in invoice ready — ${booking.bookingRef}`,
-        `Your paid booking at ${booking.property.name} is ready for check-in.${invoiceLabel}`,
-        { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'Open Invoice', metadata: { bookingRef: booking.bookingRef, invoiceNumber } },
-      ),
-      this.push(
-        booking.hostId,
-        'BOOKING_CONFIRMED',
-        `Check-in invoice ready — ${booking.bookingRef}`,
-        `${booking.guest.name}'s paid booking at ${booking.property.name} has a check-in invoice.${invoiceLabel}`,
-        { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, invoiceNumber } },
-      ),
-    ]);
-  }
-
-  async enqueuePackageInvoiceGeneration(packageBookingId: string) {
-    await this.invoiceQueue.add(
-      'generate-package-invoice',
-      { packageBookingId },
-      { jobId: `package-invoice-${packageBookingId}` },
-    );
-  }
-
-  async enqueuePackageInvoiceReadyNotification(packageBookingId: string, invoiceNumber?: string) {
-    await this.notificationQueue.add(
-      PACKAGE_INVOICE_READY_JOB,
-      { packageBookingId, invoiceNumber },
-      { jobId: `package-invoice-ready-${packageBookingId}` },
-    );
-  }
-
-  async processPackageInvoiceReady(packageBookingId: string, invoiceNumber?: string) {
-    const booking = await this.prisma.packageBooking.findUnique({
-      where: { id: packageBookingId },
-      include: {
-        guest: true,
-        package: true,
-        bookings: { include: { host: true, property: true } },
-      },
-    });
-    if (!booking || booking.paymentStatus !== 'PAID') return;
-    const invoiceLabel = invoiceNumber ? ` Invoice ${invoiceNumber} is ready.` : ' The check-in invoice is ready.';
-    await this.push(
-      booking.guestId,
-      'BOOKING_CONFIRMED',
-      `Package invoice ready — ${booking.bookingRef}`,
-      `Your paid ${booking.package.title} package is ready for check-in.${invoiceLabel}`,
-      { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'Open Invoice', metadata: { bookingRef: booking.bookingRef, invoiceNumber } },
-    );
-    const hosts = new Map(booking.bookings.map((item) => [item.hostId, item]));
-    await Promise.all([...hosts.entries()].map(([hostId, item]) =>
-      this.push(
-        hostId,
-        'BOOKING_CONFIRMED',
-        `Package check-in invoice ready — ${booking.bookingRef}`,
-        `${booking.guest.name}'s package includes ${item.property.name}. Verify the package invoice when this inclusion checks in.${invoiceLabel}`,
-        { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, invoiceNumber, propertyId: item.propertyId } },
-      ),
-    ));
-    await this.enqueuePackageInvoiceEmail({
-      packageBookingId,
-      invoiceNumber,
-      invoiceUrl: (await this.prisma.packageInvoice.findUnique({ where: { packageBookingId } }))?.invoiceUrl || undefined,
-    });
-  }
-
-  async enqueuePackageInvoiceEmail(data: {
-    packageBookingId: string;
-    invoiceNumber?: string;
-    invoiceUrl?: string;
-  }) {
-    await this.emailQueue.add('email-package-invoice', data, {
-      jobId: `package-invoice-email-${data.packageBookingId}`,
-    });
-  }
-
-  async processPackageInvoiceEmail(data: {
-    packageBookingId: string;
-    invoiceNumber?: string;
-    invoiceUrl?: string;
-  }) {
-    const booking = await this.prisma.packageBooking.findUnique({
-      where: { id: data.packageBookingId },
-      include: {
-        guest: true,
-        package: true,
-        bookings: { include: { host: true } },
-      },
-    });
-    if (!booking) return;
-    const recipients = new Map<string, { name: string; role: 'guest' | 'host' }>();
-    recipients.set(booking.guest.email, { name: booking.guest.name, role: 'guest' });
-    for (const item of booking.bookings) {
-      recipients.set(item.host.email, { name: item.host.name || 'Host', role: 'host' });
-    }
-    await Promise.all([...recipients.entries()].map(([email, recipient]) =>
-      this.sendInvoiceReadyEmail(
-        email,
-        recipient.name,
-        booking.bookingRef,
-        booking.package.title,
-        data.invoiceNumber,
-        data.invoiceUrl,
-      ),
-    ));
-  }
-
-  async enqueueInvoiceGeneration(bookingId: string) {
-    await this.invoiceQueue.add(
-      'generate-invoice',
-      { bookingId },
-      { jobId: `invoice-${bookingId}` },
-    );
-  }
-
-  async enqueueInvoiceEmail(data: {
-    bookingId: string;
-    invoiceNumber?: string;
-    invoiceUrl?: string;
-  }) {
-    await this.emailQueue.add('email-invoice', data, {
-      jobId: `invoice-email-${data.bookingId}`,
-    });
-  }
-
-  async processInvoiceEmail(data: {
-    bookingId: string;
-    invoiceNumber?: string;
-    invoiceUrl?: string;
-  }) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: data.bookingId },
-      include: { guest: true, host: true, property: true },
-    });
-    if (!booking) return;
-    await Promise.all([
-      this.sendInvoiceReadyEmail(booking.guest.email, booking.guest.name, booking.bookingRef, booking.property.name, data.invoiceNumber, data.invoiceUrl),
-      this.sendInvoiceReadyEmail(booking.host.email, booking.host.name || 'Host', booking.bookingRef, booking.property.name, data.invoiceNumber, data.invoiceUrl),
-    ]);
-  }
-
-  private async sendInvoiceReadyEmail(
-    to: string,
-    name: string,
-    bookingRef: string,
-    propertyName: string,
-    invoiceNumber?: string,
-    invoiceUrl?: string,
-  ) {
-    await this.send(
-      to,
-      `Your check-in invoice — ${bookingRef} | Nearby Escapes`,
-      this.tpl({
-        name,
-        heading: 'Your booking invoice is ready',
-        body: `<p>Your paid booking at <strong>${propertyName}</strong> is confirmed. Use this invoice when checking in.</p><p>Booking reference: <strong>${bookingRef}</strong>${invoiceNumber ? `<br>Invoice: <strong>${invoiceNumber}</strong>` : ''}</p>`,
-        ctaLabel: 'Open Invoice',
-        ctaUrl: invoiceUrl || `${this.frontendUrl()}/trips/${bookingRef}`,
-      }),
-    );
-  }
-
-  async processBookingPaid(bookingId: string) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: {
-        guest: true,
-        host: true,
-        property: true,
-        stayBooking: true,
-        experienceBooking: true,
-        transportBooking: true,
-      },
-    });
-    if (!booking || booking.status !== 'CONFIRMED') return;
-
-    const dateLabel = booking.stayBooking
-      ? `${booking.stayBooking.checkIn.toISOString().slice(0, 10)} – ${booking.stayBooking.checkOut.toISOString().slice(0, 10)}`
-      : booking.experienceBooking
-        ? booking.experienceBooking.date.toISOString().slice(0, 10)
-        : booking.transportBooking?.date.toISOString().slice(0, 10) || 'Scheduled';
-    const guestUserId = booking.guestId;
-    const hostUserId = booking.hostId;
-    await this.push(
-      guestUserId,
-      'BOOKING_CONFIRMED',
-      `Booking Paid — ${booking.bookingRef}`,
-      `Your booking at ${booking.property.name} for ${dateLabel} is confirmed and ready for check-in. Amount paid: ${booking.currency} ${(booking.amount / 100).toFixed(2)}.`,
-      { actionUrl: `/trips/${booking.bookingRef}`, actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, amount: booking.amount } },
-    );
-    await this.push(
-      hostUserId,
-      'BOOKING_CONFIRMED',
-      `Booking Paid — ${booking.bookingRef}`,
-      `${booking.guest.name}'s booking at ${booking.property.name} is paid and confirmed for ${dateLabel}. Amount: ${booking.currency} ${(booking.amount / 100).toFixed(2)}.`,
-      { actionUrl: '/host/bookings', actionLabel: 'View Booking', metadata: { bookingRef: booking.bookingRef, guestName: booking.guest.name, amount: booking.amount } },
-    );
-
   }
 
   async processPaymentFailed(bookingId: string) {
@@ -500,6 +148,146 @@ export class NotificationsService {
       `The unpaid booking for ${booking.property.name} expired and its inventory was released.`,
       { actionUrl: '/host/bookings', actionLabel: 'View Bookings', metadata: { bookingRef: booking.bookingRef } },
     );
+  }
+
+  // ────────────────────────────────────────────────────────────────────────────
+  //  Booking lifecycle processors  (jobs from BookingsService)
+  // ────────────────────────────────────────────────────────────────────────────
+
+  async processBookingCreated(bookingId: string) {
+    await this.notifyBookingCreatedOrConfirmed(bookingId, false);
+  }
+
+  async processBookingConfirmed(bookingId: string) {
+    await this.notifyBookingCreatedOrConfirmed(bookingId, true);
+  }
+
+  private async notifyBookingCreatedOrConfirmed(
+    bookingId: string,
+    confirmed: boolean,
+  ) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        guest: true,
+        property: { include: { host: true } },
+        stayBooking: true,
+        experienceBooking: true,
+        transportBooking: true,
+      },
+    });
+    if (!booking) return;
+
+    const stay = booking.stayBooking;
+    const checkIn = stay
+      ? this.formatNotificationDate(stay.checkIn)
+      : this.formatNotificationDate(
+          booking.experienceBooking?.date || booking.transportBooking?.date,
+        );
+    const checkOut = stay ? this.formatNotificationDate(stay.checkOut) : 'TBD';
+    const guests =
+      stay?.guests ??
+      booking.experienceBooking?.guests ??
+      booking.transportBooking?.seats ??
+      1;
+    const payload = {
+      guestUserId: booking.guestId,
+      guestEmail: booking.guest?.email || booking.customerEmail || '',
+      guestName: booking.guest?.name || booking.customerName || 'Guest',
+      hostUserId: booking.hostId,
+      hostEmail: booking.property?.host?.email || '',
+      hostName: booking.property?.host?.name || 'Host',
+      bookingRef: booking.bookingRef,
+      listingId: booking.propertyId,
+      listingName: booking.property?.name || booking.bookingRef,
+      checkIn,
+      checkOut,
+      guests,
+      amountZMW: booking.amount,
+    };
+    if (confirmed) await this.onBookingConfirmed(payload);
+    else await this.onBookingCreated(payload);
+  }
+
+  async processBookingCancelled(
+    bookingId: string,
+    cancelledBy: 'guest' | 'host' | 'admin',
+  ) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { guest: true, property: { include: { host: true } } },
+    });
+    if (!booking) return;
+    await this.onBookingCancelled({
+      guestUserId: booking.guestId,
+      guestEmail: booking.guest?.email || booking.customerEmail || '',
+      guestName: booking.guest?.name || booking.customerName || 'Guest',
+      hostUserId: booking.hostId,
+      hostEmail: booking.property?.host?.email || '',
+      hostName: booking.property?.host?.name || 'Host',
+      bookingRef: booking.bookingRef,
+      listingId: booking.propertyId,
+      listingName: booking.property?.name || booking.bookingRef,
+      refundAmountNgwee: booking.refundAmount ?? 0,
+      cancelledBy,
+    });
+  }
+
+  async processBookingStatusUpdated(bookingId: string, status: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { guest: true },
+    });
+    if (!booking) return;
+    await this.sendBookingStatusUpdate(
+      booking.guest?.email || booking.customerEmail || '',
+      booking.guest?.name || booking.customerName || 'Guest',
+      booking.bookingRef,
+      status,
+    );
+  }
+
+  async processBookingCheckedIn(bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { property: true },
+    });
+    if (!booking) return;
+    await this.push(
+      booking.guestId,
+      'CHECKED_IN',
+      `Check-in completed — ${booking.bookingRef}`,
+      `Your check-in for ${booking.property.name} is complete.`,
+      {
+        actionUrl: `/trips/${booking.bookingRef}`,
+        actionLabel: 'View Booking',
+        metadata: { bookingRef: booking.bookingRef },
+      },
+    );
+  }
+
+  async processBookingCheckedOut(bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { property: true },
+    });
+    if (!booking) return;
+    await this.push(
+      booking.guestId,
+      'CHECKED_OUT',
+      'Check-out Completed',
+      `Thank you for staying at ${booking.property.name}. Your checkout has been completed.`,
+      { metadata: { bookingRef: booking.bookingRef } },
+    );
+  }
+
+  private formatNotificationDate(value?: Date | string | null): string {
+    if (!value) return 'TBD';
+    return new Date(value).toLocaleDateString('en-ZM', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
   }
 
   // ────────────────────────────────────────────────────────────────────────────
@@ -727,7 +515,7 @@ export class NotificationsService {
     );
 
     // Email – guest
-    await this.send(
+    await this.mail.send(
       guestEmail,
       `Booking Received — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -749,7 +537,7 @@ export class NotificationsService {
     );
 
     // Email – host
-    await this.send(
+    await this.mail.send(
       hostEmail,
       `New Booking Request — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -831,7 +619,7 @@ export class NotificationsService {
     );
 
     // Email receipt – guest
-    await this.send(
+    await this.mail.send(
       guestEmail,
       `Booking Confirmed — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -854,7 +642,7 @@ export class NotificationsService {
     );
 
     // Email receipt – host
-    await this.send(
+    await this.mail.send(
       hostEmail,
       `New Confirmed Booking — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -943,7 +731,7 @@ export class NotificationsService {
     );
 
     // Email – guest
-    await this.send(
+    await this.mail.send(
       guestEmail,
       `Booking Cancelled — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -960,7 +748,7 @@ export class NotificationsService {
     );
 
     // Email – host
-    await this.send(
+    await this.mail.send(
       hostEmail,
       `Booking Cancelled — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -1008,7 +796,7 @@ export class NotificationsService {
       },
     );
 
-    await this.send(
+    await this.mail.send(
       hostEmail,
       `Payout Cleared — ${payoutRef} | Nearby Escapes`,
       this.tpl({
@@ -1061,7 +849,7 @@ export class NotificationsService {
       },
     );
 
-    await this.send(
+    await this.mail.send(
       hostEmail,
       `New ${rating}-Star Review | Nearby Escapes`,
       this.tpl({
@@ -1118,7 +906,7 @@ export class NotificationsService {
       },
     );
 
-    await this.send(
+    await this.mail.send(
       hostEmail,
       approved
         ? `Listing Approved — ${listingName} | Nearby Escapes`
@@ -1149,7 +937,7 @@ export class NotificationsService {
       return;
     }
 
-    await this.send(
+    await this.mail.send(
       to,
       `${code} is your Nearby Escapes verification code`,
       this.verificationCodeTpl(name, code),
@@ -1162,7 +950,7 @@ export class NotificationsService {
       return;
     }
 
-    await this.send(
+    await this.mail.send(
       to,
       'Reset Your Password — Nearby Escapes',
       this.tpl({
@@ -1179,7 +967,7 @@ export class NotificationsService {
   }
 
   async sendBookingPending(to: string, name: string, bookingRef: string) {
-    await this.send(
+    await this.mail.send(
       to,
       `Booking Received — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -1204,7 +992,7 @@ export class NotificationsService {
         : status === 'PENDING'
           ? 'Pending'
           : 'Rejected';
-    await this.send(
+    await this.mail.send(
       to,
       `Booking ${label} — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -1223,7 +1011,7 @@ export class NotificationsService {
     bookingRef: string,
     travelerName: string,
   ) {
-    await this.send(
+    await this.mail.send(
       to,
       `New Booking Request — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -1246,7 +1034,7 @@ export class NotificationsService {
       refundAmount > 0
         ? `A refund of <strong>ZMW ${(refundAmount / 100).toFixed(2)}</strong> will be processed shortly.`
         : 'No refund is applicable per the cancellation policy.';
-    await this.send(
+    await this.mail.send(
       to,
       `Booking Cancelled — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -1265,7 +1053,7 @@ export class NotificationsService {
     bookingRef: string,
     amount: number,
   ) {
-    await this.send(
+    await this.mail.send(
       to,
       `Payment Receipt — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -1286,7 +1074,7 @@ export class NotificationsService {
     name: string,
     bookingRef: string,
   ) {
-    await this.send(
+    await this.mail.send(
       to,
       `Payment Failed — ${bookingRef} | Nearby Escapes`,
       this.tpl({
@@ -1313,7 +1101,7 @@ export class NotificationsService {
       this.config.get<string>('MAIL_DEV_OVERRIDE') ||
       process.env.MAIL_DEV_OVERRIDE;
 
-    await this.send(
+    await this.mail.send(
       to,
       `[Test Email] Nearby Escapes Diagnostic — ${new Date().toLocaleTimeString()}`,
       this.tpl({
@@ -1441,84 +1229,4 @@ export class NotificationsService {
 </body></html>`;
   }
 
-  private async send(to: string, subject: string, html: string) {
-    if (this.config.get<string>('NODE_ENV') !== 'production') {
-      this.logger.debug(`Email skipped in development: ${subject} -> ${to}`);
-      return;
-    }
-
-    const from = (
-      this.config.get<string>('MAIL_FROM') ||
-      'Nearby Escapes <onboarding@resend.dev>'
-    ).trim();
-    const isTestDomain = from.includes('resend.dev');
-    const mailOverride =
-      this.config.get<string>('MAIL_DEV_OVERRIDE') ||
-      process.env.MAIL_DEV_OVERRIDE;
-    const isProd = this.config.get<string>('NODE_ENV') === 'production';
-
-    // When using unverified onboarding@resend.dev, Resend ONLY allows sending to the account owner.
-    // If sending to any other address with onboarding@resend.dev, Resend will reject with HTTP 403.
-    // When using Gmail or custom SMTP, emails are sent directly to the recipient!
-    let recipient = to;
-    if (mailOverride && isTestDomain) {
-      if (to.toLowerCase() !== mailOverride.toLowerCase()) {
-        this.logger.warn(
-          `[Test Sandbox Notice] Sender domain is ${from}. Re-routing email intended for "${to}" to verified email: "${mailOverride}".`,
-        );
-      }
-      recipient = mailOverride;
-    }
-
-    // 1. Try sending via official Resend client if available
-    if (this.resendClient) {
-      try {
-        const { data, error } = await this.resendClient.emails.send({
-          from,
-          to: recipient,
-          subject,
-          html,
-        });
-
-        if (!error && data?.id) {
-          this.logger.log(
-            `Email successfully sent via Resend API to ${recipient} (id: ${data.id})`,
-          );
-          return;
-        }
-
-        if (error) {
-          this.logger.error(
-            `Resend API error for ${recipient}: ${error.message} (${error.name || (error as any).statusCode})`,
-          );
-          if (error.message?.includes('only send testing emails')) {
-            this.logger.error(
-              `CRITICAL: Resend test domain restriction. Verify your domain at resend.com/domains and set MAIL_FROM to an address with that domain, or test using your account owner email.`,
-            );
-          }
-        }
-      } catch (err: any) {
-        this.logger.error(
-          `Resend API request exception: ${err.message}. Attempting fallback to SMTP transporter.`,
-        );
-      }
-    }
-
-    // 2. Fallback to nodemailer transporter (smtp.resend.com)
-    try {
-      const info = await this.transporter.sendMail({
-        from,
-        to: recipient,
-        subject,
-        html,
-      });
-      this.logger.log(
-        `Email successfully sent via SMTP transporter to ${recipient} (messageId: ${info?.messageId})`,
-      );
-    } catch (err: any) {
-      this.logger.error(
-        `Failed to send email to ${recipient} via SMTP: ${err.message}`,
-      );
-    }
-  }
 }

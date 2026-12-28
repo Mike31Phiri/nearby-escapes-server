@@ -2,10 +2,13 @@ import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { PrismaModule } from '../prisma/prisma.module';
 import { QueuesModule } from '../queues/queues.module';
-import { NotificationsModule } from '../notifications/notifications.module';
-import { BOOKING_EVENTS_QUEUE } from '../queues/queues.constants';
+import {
+  NOTIFICATION_EVENTS_QUEUE,
+  PACKAGE_EVENTS_QUEUE,
+  RECEIPT_EVENTS_QUEUE,
+} from '../queues/queues.constants';
 import { PackagesController } from './packages.controller';
-import { PackageHoldProcessor } from './package-hold.processor';
+import { PackageEventsProcessor } from './package-events.processor';
 import { PackagesService } from './packages.service';
 import { BookingAvailabilityModule } from '../bookings/booking-availability.module';
 
@@ -13,12 +16,13 @@ import { BookingAvailabilityModule } from '../bookings/booking-availability.modu
   imports: [
     PrismaModule,
     QueuesModule,
-    NotificationsModule,
     BookingAvailabilityModule,
-    BullModule.registerQueue({ name: BOOKING_EVENTS_QUEUE }),
+    BullModule.registerQueue({ name: PACKAGE_EVENTS_QUEUE }),
+    BullModule.registerQueue({ name: NOTIFICATION_EVENTS_QUEUE }),
+    BullModule.registerQueue({ name: RECEIPT_EVENTS_QUEUE }),
   ],
   controllers: [PackagesController],
-  providers: [PackagesService, PackageHoldProcessor],
+  providers: [PackagesService, PackageEventsProcessor],
   exports: [PackagesService],
 })
 export class PackagesModule {}

@@ -83,7 +83,7 @@ async function bootstrap() {
       )
       .addTag('Auth', 'Authentication & registration')
       .addTag('Users', 'User profile management')
-      .addTag('Listings', 'Unified listings — stays, experiences, transport')
+      .addTag('Listings', 'Unified listings — stays, escapes, transport')
       .addTag('Bookings', 'Booking management')
       .addTag('Payments', 'DPO payment processing')
       .addTag('Reviews', 'Reviews and ratings')

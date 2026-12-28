@@ -19,13 +19,6 @@ export class ReviewsController {
     return this.reviewsService.findByProperty(propertyId);
   }
 
-  @Public()
-  @Get('listing/:listingId')
-  @ApiOperation({ summary: 'Reviews for a listing (backwards compatible)' })
-  findByListing(@Param('listingId') listingId: string) {
-    return this.reviewsService.findByListing(listingId);
-  }
-
   @UseGuards(JwtAuthGuard)
   @Post()
   @ApiBearerAuth('access-token')

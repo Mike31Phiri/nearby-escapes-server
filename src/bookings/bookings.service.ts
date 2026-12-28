@@ -8,14 +8,28 @@ import {
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import {
+  BOOKING_CANCELLED_NOTIFICATION_JOB,
+  BOOKING_CHECKED_IN_NOTIFICATION_JOB,
+  BOOKING_CHECKED_OUT_NOTIFICATION_JOB,
+  BOOKING_CONFIRMED_NOTIFICATION_JOB,
+  BOOKING_CREATED_NOTIFICATION_JOB,
+  BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
+  BOOKING_STATUS_UPDATED_NOTIFICATION_JOB,
+  NOTIFICATION_EVENTS_QUEUE,
+  PAYMENT_LATE_JOB,
+  RECEIPT_EVENTS_QUEUE,
+  RECEIPT_GENERATION_JOB,
+} from '../queues/queues.constants';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import {
   GuestBookingsGroupedDto,
   GetGuestBookingsQueryDto,
 } from './dto/guest-bookings.dto';
 import { GuestBookingItemDto } from './dto/guest-bookings.dto';
-import { HostCancelReservationResponseDto } from './dto/host-cancel.dto';
+import { CancelBookingResponseDto } from './dto/cancel-booking.dto';
 import { BookingStatus, PropertyStatus } from '@prisma/client';
 import {
   formatBooking,
@@ -29,10 +43,39 @@ const BOOKING_REFERENCE_LOCK_KEY = 94721531;
 export class BookingsService {
   constructor(
     private prisma: PrismaService,
-    private notifications: NotificationsService,
+    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
+    private readonly notificationQueue: Queue,
+    @InjectQueue(RECEIPT_EVENTS_QUEUE)
+    private readonly receiptQueue: Queue,
   ) {}
 
   private readonly logger = new Logger(BookingsService.name);
+
+  private async enqueueNotification(
+    jobName: string,
+    data: Record<string, unknown>,
+    jobId: string,
+  ) {
+    try {
+      await this.notificationQueue.add(jobName, data, { jobId });
+    } catch (err: any) {
+      this.logger.warn(`Could not queue ${jobName} (${jobId}): ${err.message}`);
+    }
+  }
+
+  private async enqueueReceipt(bookingId: string) {
+    try {
+      await this.receiptQueue.add(
+        RECEIPT_GENERATION_JOB,
+        { bookingId },
+        { jobId: `receipt-${bookingId}` },
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `Could not queue receipt for booking ${bookingId}: ${err.message}`,
+      );
+    }
+  }
 
   private dateInTimeZone(date: Date, timeZone = 'Africa/Lusaka'): string {
     const parts = Object.fromEntries(
@@ -603,60 +646,13 @@ export class BookingsService {
       });
     });
 
-
-    const listingName = property.name;
-    const checkInStr = dto.checkIn
-      ? new Date(dto.checkIn).toLocaleDateString('en-ZM', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        })
-      : 'TBD';
-    const checkOutStr = dto.checkOut
-      ? new Date(dto.checkOut).toLocaleDateString('en-ZM', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        })
-      : 'TBD';
-
-    if (isSimulated) {
-      await this.notifications
-        .onBookingConfirmed({
-          guestUserId: guestUserId!,
-          guestEmail: guestUser.email,
-          guestName: guestUser.name || 'Guest',
-          hostUserId: property.hostId,
-          hostEmail: property.host.email,
-          hostName: property.host.name || 'Host',
-          bookingRef: booking.bookingRef,
-          listingId: property.id,
-          listingName,
-          checkIn: checkInStr,
-          checkOut: checkOutStr,
-          guests: dto.guests,
-          amountZMW: unitPrice * dto.guests,
-        })
-        .catch(() => null);
-    } else {
-      await this.notifications
-        .onBookingCreated({
-          guestUserId: guestUserId!,
-          guestEmail: guestUser.email,
-          guestName: guestUser.name || 'Guest',
-          hostUserId: property.hostId,
-          hostEmail: property.host.email,
-          hostName: property.host.name || 'Host',
-          bookingRef: booking.bookingRef,
-          listingId: property.id,
-          listingName,
-          checkIn: checkInStr,
-          checkOut: checkOutStr,
-          guests: dto.guests,
-          amountZMW: unitPrice * dto.guests,
-        })
-        .catch(() => null);
-    }
+    await this.enqueueNotification(
+      isSimulated
+        ? BOOKING_CONFIRMED_NOTIFICATION_JOB
+        : BOOKING_CREATED_NOTIFICATION_JOB,
+      { bookingId: booking.id },
+      `${isSimulated ? 'booking-confirmed' : 'booking-created'}-notification-${booking.id}`,
+    );
 
     return formatBooking(booking);
   }
@@ -685,7 +681,6 @@ export class BookingsService {
       await this.restoreInventoryForBooking(tx, booking);
       await this.syncPropertyStatus(tx, booking.propertyId);
     });
-
 
     return { success: true, message: 'Hold released successfully' };
   }
@@ -809,7 +804,13 @@ export class BookingsService {
     return bookings.map((booking) => formatBooking(booking));
   }
 
-  async cancel(idOrBookingRef: string, userId: string, reason?: string) {
+  // ─── Cancel Booking (guest, host, or admin) ────────────────────────────────
+
+  async cancel(
+    idOrBookingRef: string,
+    userId: string,
+    reason?: string,
+  ): Promise<CancelBookingResponseDto> {
     const booking = await this.prisma.booking.findFirst({
       where: {
         OR: [{ id: idOrBookingRef }, { bookingRef: idOrBookingRef }],
@@ -823,35 +824,84 @@ export class BookingsService {
       },
     });
     if (!booking) throw new NotFoundException('Booking not found');
-    if (booking.guestId !== userId && booking.hostId !== userId) {
-      throw new ForbiddenException();
+
+    // The actor comes from the signed-in user, never from the request body.
+    const actorUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+    const isAdmin =
+      actorUser?.role === 'ADMIN' || actorUser?.role === 'SUPER_ADMIN';
+    const cancelledBy: 'guest' | 'host' | 'admin' | null =
+      booking.guestId === userId
+        ? 'guest'
+        : booking.hostId === userId || booking.property?.hostId === userId
+          ? 'host'
+          : isAdmin
+            ? 'admin'
+            : null;
+    if (!cancelledBy) {
+      throw new ForbiddenException(
+        'Only the guest, the host, or an admin can cancel this booking',
+      );
     }
-    if (booking.status === 'CANCELLED')
+
+    if (booking.status === 'CANCELLED') {
       throw new BadRequestException('Booking already cancelled');
-    if (booking.status === 'COMPLETED')
+    }
+    if (booking.status === 'COMPLETED') {
       throw new BadRequestException('Cannot cancel completed booking');
+    }
 
-    // Calculate refund based on cancellation policy
-    const policy = 'MODERATE';
-    let refundAmount = 0;
-    const checkInTime = booking.stayBooking?.checkIn
-      ? new Date(booking.stayBooking.checkIn).getTime()
-      : 0;
-    const daysUntilCheckIn = checkInTime
-      ? Math.ceil((checkInTime - Date.now()) / (1000 * 60 * 60 * 24))
-      : 0;
+    const now = new Date();
+    const cancellationDate = now.toISOString();
+    const trimmedReason = reason?.trim();
+    const cancellationNote = trimmedReason
+      ? `Cancelled by ${cancelledBy}: ${trimmedReason}`
+      : `Cancelled by ${cancelledBy}`;
 
-    switch (policy as string) {
-      case 'FLEXIBLE':
-        refundAmount = daysUntilCheckIn >= 1 ? booking.amount : 0;
-        break;
-      case 'MODERATE':
-        refundAmount =
-          daysUntilCheckIn >= 5 ? booking.amount : booking.amount * 0.5;
-        break;
-      case 'STRICT':
-        refundAmount = 0;
-        break;
+    const checkInDate =
+      booking.stayBooking?.checkIn ||
+      booking.experienceBooking?.date ||
+      booking.transportBooking?.date;
+
+    let refundAmountNgwee = 0;
+    let penaltyFeeNgwee = 0;
+    let policy: string;
+
+    if (cancelledBy === 'guest') {
+      // Guest cancellation follows the listing cancellation policy.
+      policy = 'moderate';
+      const daysUntilCheckIn = checkInDate
+        ? Math.ceil(
+            (new Date(checkInDate).getTime() - now.getTime()) /
+              (1000 * 60 * 60 * 24),
+          )
+        : 0;
+      switch (policy) {
+        case 'flexible':
+          refundAmountNgwee = daysUntilCheckIn >= 1 ? booking.amount : 0;
+          break;
+        case 'moderate':
+          refundAmountNgwee =
+            daysUntilCheckIn >= 5
+              ? booking.amount
+              : Math.round(booking.amount * 0.5);
+          break;
+        case 'strict':
+          refundAmountNgwee = 0;
+          break;
+      }
+    } else {
+      // Host or admin cancellation: the guest gets a full refund.
+      policy = 'full-refund';
+      refundAmountNgwee = booking.amount;
+      if (cancelledBy === 'host' && checkInDate) {
+        const hoursUntilCheckIn =
+          (new Date(checkInDate).getTime() - now.getTime()) / (1000 * 60 * 60);
+        if (hoursUntilCheckIn < 48) {
+          penaltyFeeNgwee = Math.round(booking.amount * 0.1);
+        }
+      }
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -860,8 +910,13 @@ export class BookingsService {
         data: {
           status: 'CANCELLED',
           expiresAt: null,
-          refundAmount: Math.round(refundAmount),
-          paymentStatus: refundAmount > 0 ? 'REFUNDED' : booking.paymentStatus,
+          refundAmount: refundAmountNgwee,
+          ...(refundAmountNgwee > 0 && booking.paymentStatus === 'PAID'
+            ? { paymentStatus: 'REFUNDED' }
+            : {}),
+          specialRequests: booking.specialRequests
+            ? `${booking.specialRequests} | ${cancellationNote}`
+            : cancellationNote,
         },
         include: {
           property: true,
@@ -877,182 +932,33 @@ export class BookingsService {
       return upd;
     });
 
-    const cancelledBy =
-      userId === booking.guestId
-        ? 'guest'
-        : userId === booking.hostId
-          ? 'host'
-          : 'admin';
+    // The log records who cancelled, the reason, and the money.
+    this.logger.log(
+      `Booking ${booking.bookingRef} cancelled by ${cancelledBy} (userId=${userId}). Reason: ${trimmedReason || 'none'}. Refund: ${refundAmountNgwee} Ngwee. Penalty: ${penaltyFeeNgwee} Ngwee.`,
+    );
 
-    const [guestForCancel, hostForCancel] = await Promise.all([
-      this.prisma.user.findUnique({ where: { id: booking.guestId } }),
-      this.prisma.user.findUnique({ where: { id: booking.hostId } }),
-    ]);
-    const cancelListingName = updated.property?.name || booking.bookingRef;
-
-
-    await this.notifications.onBookingCancelled({
-      guestUserId: booking.guestId,
-      guestEmail: guestForCancel!.email,
-      guestName: guestForCancel!.name || 'Guest',
-      hostUserId: booking.hostId,
-      hostEmail: hostForCancel!.email,
-      hostName: hostForCancel!.name || 'Host',
-      bookingRef: booking.bookingRef,
-      listingId: booking.propertyId,
-      listingName: cancelListingName,
-      refundAmountNgwee: Math.round(refundAmount),
-      cancelledBy,
-    });
-
-    return {
-      status: 'cancelled',
-      refundEligible: refundAmount > 0,
-      refundAmount: Math.round(refundAmount),
-      policy: policy.toLowerCase(),
-      message:
-        refundAmount > 0
-          ? `Refund of ZMW ${(refundAmount / 100).toFixed(2)} processed. Amount will reflect in 5-7 business days.`
-          : 'No refund applicable based on the cancellation policy.',
-    };
-  }
-
-  // ─── 4.1 Host Cancels Reservation ──────────────────────────────────────────
-
-  async hostCancel(
-    bookingRefOrId: string,
-    hostId: string,
-    reason?: string,
-  ): Promise<HostCancelReservationResponseDto> {
-    const booking = await this.prisma.booking.findFirst({
-      where: {
-        OR: [{ id: bookingRefOrId }, { bookingRef: bookingRefOrId }],
-      },
-      include: {
-        property: true,
-        stayBooking: true,
-        experienceBooking: true,
-        transportBooking: true,
-        guest: true,
-      },
-    });
-    if (!booking) throw new NotFoundException('Booking not found');
-
-    const user = await this.prisma.user.findUnique({ where: { id: hostId } });
-    if (
-      booking.hostId !== hostId &&
-      booking.property.hostId !== hostId &&
-      user?.role !== 'ADMIN' &&
-      user?.role !== 'SUPER_ADMIN'
-    ) {
-      throw new ForbiddenException(
-        'Only the host of this property can perform this cancellation',
-      );
-    }
-
-    if (booking.status === 'CANCELLED') {
-      throw new BadRequestException('This booking has already been cancelled');
-    }
-    if (booking.status === 'COMPLETED') {
-      throw new BadRequestException('Cannot cancel a completed booking');
-    }
-
-    const cancellationReason = reason || 'Cancelled by host';
-    const refundAmountNgwee = booking.amount;
-
-    let penaltyFeeNgwee = 0;
-    const now = new Date();
-    const checkInDate =
-      booking.stayBooking?.checkIn ||
-      booking.experienceBooking?.date ||
-      booking.transportBooking?.date;
-    if (checkInDate) {
-      const diffHours =
-        (new Date(checkInDate).getTime() - now.getTime()) / (1000 * 60 * 60);
-      if (diffHours < 48) {
-        penaltyFeeNgwee = Math.round(booking.amount * 0.1);
-      }
-    }
-
-    const cancellationDate = now.toISOString();
-
-    // ── Reopen Inventory, Cancel Booking, and Sync Property Status ────────────────
-    await this.prisma.$transaction(async (tx) => {
-      if (booking.stayBooking?.checkedInAt) {
-        await tx.stayInventory.updateMany({
-          where: {
-            id: booking.stayBooking.stayInventoryId,
-            booked: { gt: 0 },
-          },
-          data: { booked: { decrement: 1 }, available: { increment: 1 } },
-        });
-      } else if (booking.experienceBooking) {
-        await tx.experienceSlot.update({
-          where: { id: booking.experienceBooking.experienceSlotId },
-          data: {
-            booked: { decrement: booking.experienceBooking.guests },
-            available: { increment: booking.experienceBooking.guests },
-          },
-        });
-      } else if (booking.transportBooking) {
-        await tx.transportInventory.update({
-          where: { id: booking.transportBooking.transportInventoryId },
-          data: {
-            booked: { decrement: booking.transportBooking.seats },
-            available: { increment: booking.transportBooking.seats },
-          },
-        });
-      }
-
-      // 2. Set booking status to CANCELLED and clear hold expiration
-      await tx.booking.update({
-        where: { id: booking.id },
-        data: {
-          status: 'CANCELLED',
-          expiresAt: null,
-          refundAmount: refundAmountNgwee,
-          specialRequests: booking.specialRequests
-            ? `${booking.specialRequests} | Host Cancelled: ${cancellationReason}`
-            : `Host Cancelled: ${cancellationReason}`,
-        },
-      });
-
-      // 2.5 Sync property status based on restored inventory
-      await this.syncPropertyStatus(tx, booking.propertyId);
-    });
-
-
-    // 4. Send cancellation notifications to guest and host
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.guestId,
-          type: 'BOOKING_CANCELLED',
-          title: 'Reservation Cancelled by Host',
-          description: `Your booking ${booking.bookingRef} for ${booking.property.name} was cancelled by the host. A full refund of ZMW ${(refundAmountNgwee / 100).toFixed(2)} has been issued.${reason ? ` Reason: ${reason}` : ''}`,
-        },
-      })
-      .catch(() => null);
-
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.hostId,
-          type: 'BOOKING_CANCELLED',
-          title: 'Reservation Cancelled',
-          description: `You cancelled booking ${booking.bookingRef}. Inventory has been reopened and the guest has received a full refund.${penaltyFeeNgwee > 0 ? ` Penalty fee: ZMW ${(penaltyFeeNgwee / 100).toFixed(2)}.` : ''}`,
-        },
-      })
-      .catch(() => null);
+    await this.enqueueNotification(
+      BOOKING_CANCELLED_NOTIFICATION_JOB,
+      { bookingId: booking.id, cancelledBy },
+      `booking-cancelled-notification-${booking.id}`,
+    );
 
     return {
       bookingId: booking.id,
       bookingRef: booking.bookingRef,
       status: 'cancelled',
+      cancelledBy,
       inventoryReopened: true,
+      refundEligible: refundAmountNgwee > 0,
+      refundAmount: refundAmountNgwee,
       refundAmountNgwee,
       penaltyFeeNgwee,
+      policy,
       cancellationDate,
+      message:
+        refundAmountNgwee > 0
+          ? `Refund of ZMW ${(refundAmountNgwee / 100).toFixed(2)} processed. Amount will reflect in 5-7 business days.`
+          : 'No refund applicable based on the cancellation policy.',
     };
   }
 
@@ -1085,14 +991,10 @@ export class BookingsService {
       },
     });
 
-    const guest = await this.prisma.user.findUnique({
-      where: { id: booking.guestId },
-    });
-    await this.notifications.sendBookingStatusUpdate(
-      guest!.email,
-      guest!.name,
-      booking.bookingRef,
-      status,
+    await this.enqueueNotification(
+      BOOKING_STATUS_UPDATED_NOTIFICATION_JOB,
+      { bookingId: booking.id, status },
+      `booking-status-updated-${booking.id}-${status}`,
     );
 
     return formatBooking(updated);
@@ -1147,27 +1049,36 @@ export class BookingsService {
       );
     }
 
-    // Step 1: Notify Guest to confirm check-in
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.guestId,
-          type: 'CHECKED_IN',
-          title: 'Check-in Confirmation Requested',
-          description: `Host for ${booking.property.name} requested check-in for booking ${booking.bookingRef}. Please confirm your check-in. If not confirmed, it will auto-confirm in 24 hours.`,
-        },
-      })
-      .catch(() => null);
+    const checkedInAt = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      if (booking.stayBooking) {
+        await tx.stayBooking.updateMany({
+          where: { bookingId: booking.id, checkedInAt: null },
+          data: { checkedInAt },
+        });
+      }
+      await tx.booking.update({
+        where: { id: booking.id },
+        data: { status: 'CHECKED_IN' },
+      });
+    });
+
+    await this.enqueueNotification(
+      BOOKING_CHECKED_IN_NOTIFICATION_JOB,
+      { bookingId: booking.id },
+      `booking-checked-in-${booking.id}`,
+    );
 
     return {
-      message:
-        'Check-in initiated. Waiting for guest confirmation. Auto-confirm scheduled in 24 hours.',
+      message: 'Check-in completed successfully.',
       bookingId: booking.id,
       bookingRef: booking.bookingRef,
-      checkInPending: true,
-      autoConfirmHours: 24,
+      status: 'CHECKED_IN',
+      checkedInAt,
     };
   }
+
+  // ─── Host Check-Out & Inventory Reopening ───────────────────────────────────
 
   async checkOut(idOrBookingRef: string, userId: string) {
     const booking = await this.prisma.booking.findFirst({
@@ -1236,27 +1147,12 @@ export class BookingsService {
       return upd;
     });
 
-    // Notify Guest
-    await this.prisma.notification
-      .create({
-        data: {
-          userId: booking.guestId,
-          type: 'CHECKED_OUT',
-          title: 'Check-out Completed',
-          description: `Thank you for staying at ${booking.property.name}. Your checkout has been completed.`,
-        },
-      })
-      .catch(() => null);
-
-    // Create Zoho invoice and email it to the guest
-    await this.notifications
-      .sendInvoiceAfterCheckout(updated)
-      .catch((err: Error) =>
-        this.logger.error(
-          `Zoho invoice dispatch failed after checkout: ${err.message}`,
-        ),
-      );
-
+    await this.enqueueNotification(
+      BOOKING_CHECKED_OUT_NOTIFICATION_JOB,
+      { bookingId: booking.id },
+      `booking-checked-out-${booking.id}`,
+    );
+    await this.enqueueReceipt(updated.id);
 
     return {
       message:
@@ -1397,6 +1293,105 @@ export class BookingsService {
     }
   }
 
+  /**
+   * Confirms one paid booking. The payment worker adds the job after it writes
+   * the payment row. This worker writes the booking row, then adds one
+   * notification job and one receipt job.
+   */
+  async confirmPaid(bookingId: string, paidAt: Date): Promise<void> {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      select: {
+        bookingRef: true,
+        guestId: true,
+        hostId: true,
+        status: true,
+        paymentStatus: true,
+      },
+    });
+    if (!booking) return;
+
+    const confirmed = await this.prisma.$transaction(async (tx) => {
+      const transition = await tx.booking.updateMany({
+        where: {
+          id: bookingId,
+          status: 'PENDING',
+          expiresAt: { gt: paidAt },
+        },
+        data: {
+          status: 'CONFIRMED',
+          paymentStatus: 'PAID',
+          expiresAt: null,
+        },
+      });
+      return transition.count === 1;
+    });
+
+    if (confirmed) {
+      await this.enqueueNotification(
+        BOOKING_CONFIRMED_NOTIFICATION_JOB,
+        {
+          bookingId,
+          bookingRef: booking.bookingRef,
+          guestId: booking.guestId,
+          hostId: booking.hostId,
+        },
+        `booking-confirmed-notification-${bookingId}`,
+      );
+      await this.enqueueReceipt(bookingId);
+      return;
+    }
+
+    if (booking.status === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
+      return;
+    }
+
+    this.logger.error(
+      `Payment for booking ${booking.bookingRef} arrived after the hold closed; it needs refund or reconciliation.`,
+    );
+    await this.enqueueNotification(
+      PAYMENT_LATE_JOB,
+      { bookingId },
+      `late-payment-${bookingId}`,
+    );
+  }
+
+  async expireHold(bookingId: string): Promise<boolean> {
+    const now = new Date();
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        stayBooking: true,
+        experienceBooking: true,
+        transportBooking: true,
+      },
+    });
+    if (!booking) return false;
+
+    const expired = await this.prisma.$transaction(async (tx) => {
+      const transition = await tx.booking.updateMany({
+        where: {
+          id: bookingId,
+          status: 'PENDING',
+          expiresAt: { lte: now },
+        },
+        data: { status: 'CANCELLED', expiresAt: null },
+      });
+      if (transition.count !== 1) return false;
+      await this.restoreInventoryForBooking(tx, booking);
+      await this.syncPropertyStatus(tx, booking.propertyId);
+      return true;
+    });
+    if (expired) {
+      await this.enqueueNotification(
+        BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
+        { bookingId },
+        `hold-expired-notification-${bookingId}`,
+      );
+    }
+    return expired;
+  }
+
   // ─── Scheduled Job: Auto-Expire PENDING Holds ──────────────────────────────────
 
   /**
@@ -1458,6 +1453,11 @@ export class BookingsService {
 
         if (claimed) {
           processed.push(booking.bookingRef);
+          await this.enqueueNotification(
+            BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
+            { bookingId: booking.id },
+            `hold-expired-notification-${booking.id}`,
+          );
         }
       } catch (err: any) {
         this.logger.error(
