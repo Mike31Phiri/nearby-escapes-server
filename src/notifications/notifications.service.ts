@@ -147,7 +147,7 @@ export class NotificationsService {
       booking.hostId,
       'BOOKING_CANCELLED',
       `Unpaid booking cancelled — ${booking.bookingRef}`,
-      `The unpaid booking for ${booking.property.name} expired and its inventory was released.`,
+      `The unpaid booking for ${booking.property.title} expired and its inventory was released.`,
       { actionUrl: '/host/bookings', actionLabel: 'View Bookings', metadata: { bookingRef: booking.bookingRef } },
     );
   }
@@ -172,7 +172,7 @@ export class NotificationsService {
       where: { id: bookingId },
       include: {
         guest: true,
-        property: { include: { host: true } },
+        property: { include: { partner: { include: { user: true } } } },
         stayBooking: true,
         experienceBooking: true,
         transportBooking: true,
@@ -197,11 +197,14 @@ export class NotificationsService {
       guestEmail: booking.guest?.email || booking.customerEmail || '',
       guestName: booking.guest?.name || booking.customerName || 'Guest',
       hostUserId: booking.hostId,
-      hostEmail: booking.property?.host?.email || '',
-      hostName: booking.property?.host?.name || 'Host',
+      hostEmail: booking.property?.partner?.user?.email || '',
+      hostName:
+        booking.property?.partner?.businessName ||
+        booking.property?.partner?.user?.name ||
+        'Host',
       bookingRef: booking.bookingRef,
       listingId: booking.propertyId,
-      listingName: booking.property?.name || booking.bookingRef,
+      listingName: booking.property?.title || booking.bookingRef,
       checkIn,
       checkOut,
       guests,
@@ -217,7 +220,10 @@ export class NotificationsService {
   ) {
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
-      include: { guest: true, property: { include: { host: true } } },
+      include: {
+        guest: true,
+        property: { include: { partner: { include: { user: true } } } },
+      },
     });
     if (!booking) return;
     await this.onBookingCancelled({
@@ -225,11 +231,14 @@ export class NotificationsService {
       guestEmail: booking.guest?.email || booking.customerEmail || '',
       guestName: booking.guest?.name || booking.customerName || 'Guest',
       hostUserId: booking.hostId,
-      hostEmail: booking.property?.host?.email || '',
-      hostName: booking.property?.host?.name || 'Host',
+      hostEmail: booking.property?.partner?.user?.email || '',
+      hostName:
+        booking.property?.partner?.businessName ||
+        booking.property?.partner?.user?.name ||
+        'Host',
       bookingRef: booking.bookingRef,
       listingId: booking.propertyId,
-      listingName: booking.property?.name || booking.bookingRef,
+      listingName: booking.property?.title || booking.bookingRef,
       refundAmountNgwee: booking.refundAmount ?? 0,
       cancelledBy,
     });
@@ -259,7 +268,7 @@ export class NotificationsService {
       booking.guestId,
       'CHECKED_IN',
       `Check-in completed — ${booking.bookingRef}`,
-      `Your check-in for ${booking.property.name} is complete.`,
+      `Your check-in for ${booking.property.title} is complete.`,
       {
         actionUrl: `/trips/${booking.bookingRef}`,
         actionLabel: 'View Booking',
@@ -278,7 +287,7 @@ export class NotificationsService {
       booking.guestId,
       'CHECKED_OUT',
       'Check-out Completed',
-      `Thank you for staying at ${booking.property.name}. Your checkout has been completed.`,
+      `Thank you for staying at ${booking.property.title}. Your checkout has been completed.`,
       { metadata: { bookingRef: booking.bookingRef } },
     );
   }

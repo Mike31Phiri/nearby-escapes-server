@@ -30,12 +30,9 @@ export class BookingReadService {
       include: {
         property: {
           include: {
-            images: { orderBy: { sortOrder: 'asc' }, take: 1 },
-            host: {
-              select: {
-                id: true,
-                name: true,
-                phone: true,
+            partner: {
+              include: {
+                user: { select: { id: true, name: true, phone: true } },
               },
             },
           },
@@ -54,7 +51,7 @@ export class BookingReadService {
             include: {
               inclusions: {
                 orderBy: { sortOrder: 'asc' },
-                include: { property: { select: { location: true } } },
+                include: { property: { select: { city: true } } },
               },
             },
           },
@@ -125,14 +122,11 @@ export class BookingReadService {
       include: {
         property: {
           include: {
-            host: {
-              select: {
-                id: true,
-                name: true,
-                phone: true,
+            partner: {
+              include: {
+                user: { select: { id: true, name: true, phone: true } },
               },
             },
-            images: { orderBy: { sortOrder: 'asc' }, take: 1 },
           },
         },
         stayBooking: true,
@@ -158,7 +152,7 @@ export class BookingReadService {
     const booking = await this.prisma.booking.findFirst({
       where: { OR: [{ id }, { bookingRef: id }] },
       include: {
-        property: { select: { name: true } },
+        property: { select: { title: true } },
         payment: {
           select: {
             id: true,
@@ -191,7 +185,7 @@ export class BookingReadService {
 
     return {
       bookingRef: booking.bookingRef,
-      propertyName: booking.property.name,
+      propertyName: booking.property.title,
       amount: booking.payment.amount,
       currency: booking.currency,
       status: booking.payment.status.toLowerCase(),
@@ -216,11 +210,7 @@ export class BookingReadService {
       include: {
         property: {
           include: {
-            host: {
-              select: {
-                name: true,
-              },
-            },
+            partner: { select: { businessName: true } },
           },
         },
         stayBooking: true,
@@ -240,9 +230,7 @@ export class BookingReadService {
           include: {
             inclusions: {
               orderBy: { sortOrder: 'asc' },
-              include: {
-                property: { include: { images: { orderBy: { sortOrder: 'asc' }, take: 1 } } },
-              },
+              include: { property: true },
             },
           },
         },
@@ -284,8 +272,8 @@ export class BookingReadService {
         id: booking.package.id,
         name: booking.package.title,
         vertical: 'package',
-        location: booking.package.inclusions.map((item: any) => item.property.location).filter(Boolean).join(' · '),
-        image: booking.package.imageUrl || booking.package.inclusions[0]?.property.images?.[0]?.url || null,
+        location: booking.package.inclusions.map((item: any) => item.property?.city).filter(Boolean).join(' · '),
+        image: booking.package.imageUrl || null,
       },
       guests: booking.guests,
       dates: { startDate: booking.startDate.toISOString().slice(0, 10) },

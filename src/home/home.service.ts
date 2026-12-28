@@ -23,7 +23,7 @@ export class HomeService {
     const [totalBookings, totalListings, totalDisputes, totalUsers, platformActivity, systemHealth] =
       await Promise.all([
         this.prisma.booking.count(),
-        this.prisma.property.count({ where: { deletedAt: null } }),
+        this.prisma.listing.count(),
         this.prisma.dispute.count(),
         this.prisma.user.count({ where: { deletedAt: null } }),
         this.prisma.activityLog.findMany({
@@ -45,8 +45,8 @@ export class HomeService {
   async getPartnerHome(hostId: string) {
     const [totalListings, activeListings, totalBookings, pendingBookings] =
       await Promise.all([
-        this.prisma.property.count({ where: { hostId, deletedAt: null } }),
-        this.prisma.property.count({ where: { hostId, deletedAt: null, status: 'ACTIVE' } }),
+        this.prisma.listing.count({ where: { partner: { userId: hostId } } }),
+        this.prisma.listing.count({ where: { partner: { userId: hostId }, status: 'ACTIVE' } }),
         this.prisma.booking.count({ where: { hostId } }),
         this.prisma.booking.count({ where: { hostId, status: 'PENDING' } }),
       ]);

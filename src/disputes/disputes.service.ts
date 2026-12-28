@@ -26,7 +26,7 @@ export class DisputesService {
     const booking = await this.prisma.booking.findUnique({
       where: { id: dto.bookingId },
       include: {
-        property: { select: { name: true, type: true } },
+        property: { select: { title: true, type: true } },
         guest: { select: { id: true, name: true } },
         host: { select: { id: true, name: true } },
       },
@@ -85,7 +85,7 @@ export class DisputesService {
       data: {
         bookingId: booking.id,
         bookingRef: booking.bookingRef,
-        propertyName: booking.property?.name ?? 'Unknown property',
+        propertyName: booking.property?.title ?? 'Unknown listing',
         propertyType: booking.property?.type ?? 'STAY',
         guestId: booking.guestId,
         guestName: booking.guest.name,

@@ -1,195 +1,113 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
+const LISTING_WISHLIST_INCLUDE = {
+  partner: { select: { businessName: true } },
+  stay: { include: { roomTypes: true } },
+  escape: { include: { slots: true, rateTypes: true } },
+  transport: { include: { transportType: true, vehicleType: true, rateTypes: true } },
+  _count: { select: { reviews: true } },
+} as const;
+
 @Injectable()
 export class WishlistService {
   constructor(private prisma: PrismaService) {}
 
-  async getWishlist(userId: string) {
-    let wishlist = await this.prisma.wishlist.findUnique({
-      where: { userId },
-      include: {
-        items: {
-          include: {
-            property: {
-              include: {
-                host: { select: { name: true } },
-                images: { orderBy: { sortOrder: 'asc' }, take: 1 },
-                stays: { where: { deletedAt: null, isActive: true }, take: 1 },
-                experiences: { where: { deletedAt: null, isActive: true }, take: 1 },
-                transports: { where: { deletedAt: null, isActive: true }, take: 1 },
-                _count: { select: { reviews: true } },
-              },
-            },
-          },
-        },
-      },
-    });
+  private formatListing(p: any) {
+    const prices: number[] = [];
+    if (p.stay?.roomTypes?.length) {
+      prices.push(...p.stay.roomTypes.map((room: any) => room.baseRate));
+    }
+    if (p.escape?.rateTypes?.length) {
+      prices.push(...p.escape.rateTypes.map((rate: any) => rate.baseRate));
+    }
+    if (p.transport?.rateTypes?.length) {
+      prices.push(...p.transport.rateTypes.map((rate: any) => rate.baseRate));
+    }
+    const price = prices.length ? Math.min(...prices) : 0;
+    return {
+      id: p.id,
+      propertyId: p.id,
+      listingId: p.id,
+      type: p.type.toLowerCase(),
+      title: p.title,
+      name: p.title,
+      description: '',
+      city: p.city,
+      location: p.city,
+      thumbnailUrl: null,
+      price,
+      priceFormatted: `${p.currencyCode} ${(price / 100).toFixed(2)}`,
+      currency: p.currencyCode,
+      reviewCount: p._count?.reviews || 0,
+      hostName: p.partner?.businessName || null,
+      createdAt: p.createdAt,
+    };
+  }
 
+  async getWishlist(userId: string) {
+    let wishlist: any = await this.prisma.wishlist.findUnique({
+      where: { userId },
+      include: { items: { include: { property: { include: LISTING_WISHLIST_INCLUDE } } } },
+    });
     if (!wishlist) {
       wishlist = await this.prisma.wishlist.create({
         data: { userId },
-        include: {
-          items: {
-            include: {
-              property: {
-                include: {
-                  host: { select: { name: true } },
-                  images: { orderBy: { sortOrder: 'asc' }, take: 1 },
-                  stays: { where: { deletedAt: null, isActive: true }, take: 1 },
-                  experiences: { where: { deletedAt: null, isActive: true }, take: 1 },
-                  transports: { where: { deletedAt: null, isActive: true }, take: 1 },
-                  _count: { select: { reviews: true } },
-                },
-              },
-            },
-          },
-        },
+        include: { items: { include: { property: { include: LISTING_WISHLIST_INCLUDE } } } },
       });
     }
-
     return {
       id: wishlist.id,
       userId: wishlist.userId,
-      items: wishlist.items.map((item) => {
-        const p = item.property;
-        const price =
-          (p.stays?.[0] as any)?.rate ??
-          (p.experiences?.[0] as any)?.rate ??
-          (p.transports?.[0] as any)?.rate ??
-          0;
-        return {
-          id: p.id,
-          propertyId: p.id,
-          listingId: p.id,
-          type: p.type.toLowerCase(),
-          name: p.name,
-          description: p.description,
-          location: p.location,
-          thumbnailUrl: (p as any).images?.[0]?.url || null,
-          price,
-          priceFormatted: `K${(price / 100).toFixed(2)}`,
-          currency: p.currency,
-          reviewCount: p._count?.reviews || 0,
-          hostName: (p as any).host?.name || null,
-          createdAt: p.createdAt,
-        };
-      }),
+      items: wishlist.items.map((item: any) => this.formatListing(item.property)),
       createdAt: wishlist.createdAt,
       updatedAt: wishlist.updatedAt,
     };
   }
 
   async addItem(userId: string, propertyId: string, _type?: string) {
-    // Ensure wishlist exists
     let wishlist = await this.prisma.wishlist.findUnique({ where: { userId } });
     if (!wishlist) {
       wishlist = await this.prisma.wishlist.create({ data: { userId } });
     }
-
-    // Check property exists
-    const property = await this.prisma.property.findUnique({ where: { id: propertyId } });
-    if (!property || property.deletedAt) throw new NotFoundException('Property not found');
-
-    // Add item (skip if already exists)
+    const listing = await this.prisma.listing.findUnique({ where: { id: propertyId } });
+    if (!listing) throw new NotFoundException('Listing not found');
     await this.prisma.wishlistItem.upsert({
       where: { wishlistId_propertyId: { wishlistId: wishlist.id, propertyId } },
       create: { wishlistId: wishlist.id, propertyId },
       update: {},
     });
-
     return this.getWishlist(userId);
   }
 
   async removeItem(userId: string, propertyId: string) {
     const wishlist = await this.prisma.wishlist.findUnique({ where: { userId } });
     if (!wishlist) throw new NotFoundException('Wishlist not found');
-
-    await this.prisma.wishlistItem.deleteMany({
-      where: { wishlistId: wishlist.id, propertyId },
-    });
-
+    await this.prisma.wishlistItem.deleteMany({ where: { wishlistId: wishlist.id, propertyId } });
     return this.getWishlist(userId);
   }
 
-  // ─── Saved / Wishlist API (Frontend Alignment) ─────────────────────────────
-
-  async getSavedListings(userId: string, page: number = 1, limit: number = 12) {
-    const safePage = Math.max(1, Number(page) || 1);
-    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 12));
-    const skip = (safePage - 1) * safeLimit;
-
+  async getSavedListings(userId: string, page = 1, limit = 12) {
     let wishlist = await this.prisma.wishlist.findUnique({ where: { userId } });
     if (!wishlist) {
       wishlist = await this.prisma.wishlist.create({ data: { userId } });
     }
-
+    const skip = (Math.max(1, page) - 1) * Math.max(1, limit);
     const [items, total] = await Promise.all([
       this.prisma.wishlistItem.findMany({
         where: { wishlistId: wishlist.id },
-        skip,
-        take: safeLimit,
+        include: { property: { include: LISTING_WISHLIST_INCLUDE } },
         orderBy: { createdAt: 'desc' },
-        include: {
-          property: {
-            include: {
-              images: { orderBy: { sortOrder: 'asc' }, take: 1 },
-              stays: { where: { deletedAt: null, isActive: true }, take: 1 },
-              experiences: { where: { deletedAt: null, isActive: true }, take: 1 },
-              transports: { where: { deletedAt: null, isActive: true }, take: 1 },
-              reviews: { select: { rating: true } },
-            },
-          },
-        },
+        skip,
+        take: Math.max(1, limit),
       }),
       this.prisma.wishlistItem.count({ where: { wishlistId: wishlist.id } }),
     ]);
-
-    const data = items.map((item) => {
-      const p = item.property;
-      const ratings = p.reviews?.map((r: any) => r.rating) || [];
-      const avgRating = ratings.length
-        ? Number((ratings.reduce((a: number, b: number) => a + b, 0) / ratings.length).toFixed(1))
-        : 0;
-
-      const price =
-        (p.stays?.[0] as any)?.rate ??
-        (p.experiences?.[0] as any)?.rate ??
-        (p.transports?.[0] as any)?.rate ??
-        0;
-
-      const locationParts = (p.location || '')
-        .split(',')
-        .map((s: string) => s.trim())
-        .filter(Boolean);
-      const city = locationParts[0] || null;
-      const province = locationParts.length > 1 ? locationParts[locationParts.length - 1] : null;
-
-      return {
-        id: item.id,
-        listingId: p.id,
-        vertical: p.type.toLowerCase(),
-        title: p.name,
-        city,
-        province,
-        featuredImage: p.images?.[0]?.url || null,
-        pricePerUnitNgwee: price,
-        currency: p.currency,
-        rating: avgRating,
-        reviewCount: ratings.length,
-        savedAt: item.createdAt.toISOString(),
-      };
-    });
-
     return {
-      data,
+      items: items.map((item: any) => this.formatListing(item.property)),
       total,
-      meta: {
-        page: safePage,
-        limit: safeLimit,
-        total,
-        totalPages: Math.ceil(total / safeLimit),
-      },
+      page,
+      limit,
     };
   }
 
@@ -198,18 +116,12 @@ export class WishlistService {
     if (!wishlist) {
       wishlist = await this.prisma.wishlist.create({ data: { userId } });
     }
-
-    const property = await this.prisma.property.findUnique({
-      where: { id: listingId },
-      select: { id: true, deletedAt: true },
-    });
-    if (!property || property.deletedAt) throw new NotFoundException('Listing not found');
-
+    const listing = await this.prisma.listing.findUnique({ where: { id: listingId } });
+    if (!listing) throw new NotFoundException('Listing not found');
     const existing = await this.prisma.wishlistItem.findUnique({
       where: { wishlistId_propertyId: { wishlistId: wishlist.id, propertyId: listingId } },
     });
-
-    let saved = false;
+    let saved: boolean;
     if (existing) {
       await this.prisma.wishlistItem.delete({ where: { id: existing.id } });
       saved = false;
@@ -219,16 +131,8 @@ export class WishlistService {
       });
       saved = true;
     }
-
-    const totalSaved = await this.prisma.wishlistItem.count({
-      where: { wishlistId: wishlist.id },
-    });
-
-    return {
-      saved,
-      listingId,
-      totalSaved,
-    };
+    const totalSaved = await this.prisma.wishlistItem.count({ where: { wishlistId: wishlist.id } });
+    return { listingId, saved, totalSaved };
   }
 
   async removeSavedListing(userId: string, listingId: string) {
@@ -238,11 +142,6 @@ export class WishlistService {
         where: { wishlistId: wishlist.id, propertyId: listingId },
       });
     }
-
-    return {
-      success: true,
-      message: 'Listing removed from saved collection.',
-    };
+    return { listingId, removed: true };
   }
 }
-

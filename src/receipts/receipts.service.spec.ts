@@ -68,7 +68,7 @@ describe('ReceiptsService', () => {
           email: 'ada@example.com',
           phone: '+260970000000',
         },
-        property: { name: 'Riverbend Lodge' },
+        property: { title: 'Riverbend Lodge' },
         payment: {
           amount: 450000,
           method: 'MTN Mobile Money',
