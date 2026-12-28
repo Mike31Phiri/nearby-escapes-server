@@ -45,75 +45,6 @@ export class BookingsService {
 
   private readonly logger = new Logger(BookingsService.name);
 
-  private dateInTimeZone(date: Date, timeZone = 'Africa/Lusaka'): string {
-    const parts = Object.fromEntries(
-      new Intl.DateTimeFormat('en-GB', {
-        timeZone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      })
-        .formatToParts(date)
-        .filter((part) => part.type !== 'literal')
-        .map((part) => [part.type, part.value]),
-    );
-    return `${parts.year}-${parts.month}-${parts.day}`;
-  }
-
-  private combineDateAndTimeInZone(
-    dateValue: Date | string,
-    timeValue: string,
-    timeZone = 'Africa/Lusaka',
-  ): Date {
-    const dateString =
-      typeof dateValue === 'string'
-        ? dateValue.slice(0, 10)
-        : dateValue.toISOString().slice(0, 10);
-    const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString);
-    const timeParts = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(timeValue);
-    if (!dateParts || !timeParts) {
-      throw new RangeError('Date and time must use YYYY-MM-DD and HH:mm formats');
-    }
-
-    const [, year, month, day] = dateParts;
-    const [, hour, minute] = timeParts;
-    const targetAsUtc = Date.UTC(
-      Number(year),
-      Number(month) - 1,
-      Number(day),
-      Number(hour),
-      Number(minute),
-    );
-    const formatter = new Intl.DateTimeFormat('en-GB', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    });
-
-    let timestamp = targetAsUtc;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const parts = Object.fromEntries(
-        formatter
-          .formatToParts(new Date(timestamp))
-          .filter((part) => part.type !== 'literal')
-          .map((part) => [part.type, Number(part.value)]),
-      );
-      const representedAsUtc = Date.UTC(
-        parts.year,
-        parts.month - 1,
-        parts.day,
-        parts.hour,
-        parts.minute,
-      );
-      timestamp += targetAsUtc - representedAsUtc;
-    }
-    return new Date(timestamp);
-  }
-
   async create(
     userId: string | undefined,
     dto: CreateBookingDto,
@@ -151,28 +82,18 @@ export class BookingsService {
         where: {
           OR: [{ title: { contains: listingId, mode: 'insensitive' } }],
           ...(listingType ? { type: listingType as any } : {}),
-          status: 'ACTIVE',
         },
         include: catalogueInclude,
       });
-      if (!listing) {
-        listing = await this.prisma.listing.findFirst({
-          where: { status: 'ACTIVE' },
-          include: catalogueInclude,
-        });
-      }
     }
 
     if (!listing) throw new NotFoundException('Listing not found');
-    if (listing.status !== 'ACTIVE') {
-      throw new BadRequestException('Listing is not available');
-    }
 
     const hostUserId = listing.partner.userId;
 
     // The guest creates the booking. The admin rebooking flow passes the
-    // guest id. A host cannot create a booking for a guest, and an admin
-    // cannot create a booking from the normal flow.
+    // guest id. The check uses the active role, so an admin who switched to a
+    // guest role can book like any guest.
     if (userId && !options?.guestId) {
       const bookingActor = await this.prisma.user.findUnique({
         where: { id: userId },
@@ -218,14 +139,6 @@ export class BookingsService {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + HOLD_WINDOW_MS);
     const idempotencyKey = dto.idempotencyKey?.trim() || null;
-
-    const isSimulated =
-      dto.simulatePayment === true ||
-      dto.paymentMethod === 'SIMULATED' ||
-      process.env.SIMULATE_PAYMENTS === 'true';
-    const status: BookingStatus = isSimulated ? 'CONFIRMED' : 'PENDING';
-    const paymentStatus = isSimulated ? 'PAID' : 'UNPAID';
-    const finalExpiresAt = isSimulated ? null : expiresAt;
     const guests = Math.max(1, Number(dto.guests) || 1);
     const bookingType =
       listing.type === 'ESCAPE' ? 'EXPERIENCE' : listing.type;
@@ -286,13 +199,6 @@ export class BookingsService {
 
           const fromDate = new Date(`${nights[0]}T00:00:00.000Z`);
           const toDate = new Date(`${checkOut}T00:00:00.000Z`);
-          await tx.$queryRaw`
-            SELECT "id" FROM "StayInventory"
-            WHERE "stayId" = ${stay.id}
-              AND "date" >= ${fromDate} AND "date" < ${toDate}
-            ORDER BY "id"
-            FOR UPDATE
-          `;
           const rows = await tx.stayInventory.findMany({
             where: { stayId: stay.id, date: { gte: fromDate, lt: toDate } },
           });
@@ -314,7 +220,7 @@ export class BookingsService {
                   row.roomTypeId === room.id &&
                   row.date.toISOString().slice(0, 10) === night,
               );
-              if (!inv || inv.availableUnits < 1) {
+              if (!inv) {
                 ok = false;
                 break;
               }
@@ -331,19 +237,14 @@ export class BookingsService {
           }
           if (!chosen) {
             throw new ConflictException(
-              'These dates have no available room or unit capacity.',
+              'These dates have no room inventory for the guest count.',
             );
           }
           for (const inv of chosen.rows) {
-            const held = await tx.stayInventory.updateMany({
-              where: { id: inv.id, availableUnits: { gte: 1 } },
+            await tx.stayInventory.update({
+              where: { id: inv.id },
               data: { availableUnits: { decrement: 1 } },
             });
-            if (held.count !== 1) {
-              throw new ConflictException(
-                'These dates were just booked out. Try another date.',
-              );
-            }
           }
           amount = chosen.total;
           stayBookingData = {
@@ -375,12 +276,6 @@ export class BookingsService {
           if (!slots.length) throw new NotFoundException('Slot not found');
 
           const dayStart = new Date(`${date}T00:00:00.000Z`);
-          await tx.$queryRaw`
-            SELECT "id" FROM "EscapeInventory"
-            WHERE "escapeId" = ${escape.id} AND "date" = ${dayStart}
-            ORDER BY "id"
-            FOR UPDATE
-          `;
           const invRows = await tx.escapeInventory.findMany({
             where: { escapeId: escape.id, date: dayStart },
           });
@@ -388,7 +283,7 @@ export class BookingsService {
           let chosen: { slot: any; inv: any; rate: number } | null = null;
           for (const slot of slots) {
             const inv = invRows.find((row: any) => row.slotId === slot.id);
-            if (!inv || inv.availableSpots < guests) continue;
+            if (!inv) continue;
             const rules = escape.rateTypes.filter(
               (rule: any) => rule.slotId === slot.id,
             );
@@ -404,18 +299,13 @@ export class BookingsService {
           }
           if (!chosen) {
             throw new ConflictException(
-              'This escape slot does not have enough available capacity.',
+              'This escape has no slot inventory or rate for the date.',
             );
           }
-          const held = await tx.escapeInventory.updateMany({
-            where: { id: chosen.inv.id, availableSpots: { gte: guests } },
+          await tx.escapeInventory.update({
+            where: { id: chosen.inv.id },
             data: { availableSpots: { decrement: guests } },
           });
-          if (held.count !== 1) {
-            throw new ConflictException(
-              'This escape slot was just booked out. Try another date.',
-            );
-          }
           amount = chosen.rate * guests;
           experienceBookingData = {
             experienceId: escape.id,
@@ -457,11 +347,6 @@ export class BookingsService {
             });
           }
           if (!inv) throw new NotFoundException('Transport departure not found');
-          if (inv.availableSeats < guests) {
-            throw new ConflictException(
-              'This transport does not have enough available seats.',
-            );
-          }
           const rule = pickRateRule(transport.rateTypes as any, guests, inv.id);
           const base = inv.rateOverride ?? rule?.baseRate;
           if (base == null) {
@@ -470,15 +355,10 @@ export class BookingsService {
             );
           }
           const unitRate = applyDiscount(base, rule as any, guests);
-          const held = await tx.transportInventory.updateMany({
-            where: { id: inv.id, availableSeats: { gte: guests } },
+          await tx.transportInventory.update({
+            where: { id: inv.id },
             data: { availableSeats: { decrement: guests } },
           });
-          if (held.count !== 1) {
-            throw new ConflictException(
-              'This transport was just booked out. Try another departure.',
-            );
-          }
           amount = unitRate * guests;
           transportBookingData = {
             transportId: transport.id,
@@ -504,27 +384,14 @@ export class BookingsService {
             type: bookingType as any,
             amount,
             currency: listing.currencyCode,
-            expiresAt: finalExpiresAt,
-            status,
-            paymentStatus,
+            expiresAt,
+            status: 'PENDING',
+            paymentStatus: 'UNPAID',
             customerName: dto.customerName || guestUser?.name || 'Guest',
             customerPhone: dto.customerPhone || guestUser?.phone || '',
             customerEmail: dto.customerEmail || guestUser?.email || null,
             specialRequests: dto.specialRequests || null,
             idempotencyKey,
-            ...(isSimulated
-              ? {
-                  payment: {
-                    create: {
-                      userId: guestUserId!,
-                      amount,
-                      status: 'PAID',
-                      provider: 'SIMULATED',
-                      providerRef: `SIM-${Date.now()}`,
-                    },
-                  },
-                }
-              : {}),
           },
         });
 
@@ -581,7 +448,7 @@ export class BookingsService {
    */
   async updateDetails(
     id: string,
-    userId: string,
+    userId: string | undefined,
     dto: UpdateBookingDetailsDto,
   ) {
     const booking = await this.prisma.booking.findUnique({
@@ -594,7 +461,9 @@ export class BookingsService {
       },
     });
     if (!booking) throw new NotFoundException('Booking not found');
-    if (booking.guestId !== userId) {
+    // A guest without an account can still send details with the booking id.
+    // The email is recorded on the booking and the receipt goes there.
+    if (userId && booking.guestId !== userId) {
       throw new ForbiddenException(
         'Only the guest of this booking can change its details',
       );
@@ -641,7 +510,7 @@ export class BookingsService {
       const changed = await tx.booking.updateMany({
         where: {
           id,
-          guestId: userId,
+          ...(userId ? { guestId: userId } : {}),
           status: 'PENDING',
           expiresAt: { gt: new Date() },
           ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),

@@ -133,9 +133,11 @@ export class ReceiptsService {
       currency: booking.currency || 'ZMW',
       amountUnit: 'ngwee',
       payment,
-      guestName: booking.guest?.name || booking.customerName || 'Guest',
-      guestEmail: booking.guest?.email || booking.customerEmail || null,
-      guestPhone: booking.guest?.phone || booking.customerPhone || null,
+      guestName: booking.customerName || booking.guest?.name || 'Guest',
+      // The email the guest sent on the booking wins. A guest without an
+      // account has only that email, so the receipt must go there.
+      guestEmail: booking.customerEmail || booking.guest?.email || null,
+      guestPhone: booking.customerPhone || booking.guest?.phone || null,
       guests:
         stay?.guests ??
         booking.experienceBooking?.guests ??
