@@ -8,6 +8,7 @@ import { ReceiptEventsProcessor } from './receipts.processor';
 import {
   PACKAGE_RECEIPT_GENERATION_JOB,
   RECEIPT_GENERATION_JOB,
+  SEND_RECEIPT_EMAIL_JOB,
 } from '../queues/queues.constants';
 
 function paidBooking() {
@@ -32,6 +33,7 @@ function paidBooking() {
 describe('ReceiptEventsProcessor', () => {
   let prisma: any;
   let receipts: any;
+  let emailQueue: any;
   let processor: ReceiptEventsProcessor;
 
   beforeEach(() => {
@@ -40,11 +42,23 @@ describe('ReceiptEventsProcessor', () => {
       packageBooking: { findUnique: jest.fn() },
     };
     receipts = {
-      buildBookingPayload: jest.fn().mockReturnValue({ receiptNo: 'R1' }),
+      buildBookingPayload: jest.fn().mockReturnValue({
+        receiptNo: 'R1',
+        guestEmail: 'ada@example.com',
+        propertyName: 'Riverbend Lodge',
+        bookingRef: 'NE-2026-00042',
+      }),
       buildPackagePayload: jest.fn().mockReturnValue({ receiptNo: 'R2' }),
+      generateReceipt: jest.fn().mockResolvedValue({
+        receiptNo: 'R1',
+        html: '<p>receipt</p>',
+        filename: 'receipt.pdf',
+        pdf: Buffer.from('pdf'),
+      }),
       sendReceipt: jest.fn().mockResolvedValue(undefined),
     };
-    processor = new ReceiptEventsProcessor(prisma, receipts);
+    emailQueue = { add: jest.fn().mockResolvedValue(undefined) };
+    processor = new ReceiptEventsProcessor(prisma, receipts, emailQueue);
   });
 
   it('generates and sends a receipt for a paid booking', async () => {
@@ -59,7 +73,17 @@ describe('ReceiptEventsProcessor', () => {
       expect.objectContaining({ where: { id: 'b1' } }),
     );
     expect(receipts.buildBookingPayload).toHaveBeenCalledTimes(1);
-    expect(receipts.sendReceipt).toHaveBeenCalledWith({ receiptNo: 'R1' });
+    expect(receipts.generateReceipt).toHaveBeenCalledTimes(1);
+    expect(emailQueue.add).toHaveBeenCalledWith(
+      SEND_RECEIPT_EMAIL_JOB,
+      expect.objectContaining({
+        bookingId: 'b1',
+        to: 'ada@example.com',
+        filename: 'receipt.pdf',
+      }),
+      expect.objectContaining({ jobId: 'send-receipt-email-b1' }),
+    );
+    expect(receipts.sendReceipt).not.toHaveBeenCalled();
   });
 
   it('skips a booking that is not paid', async () => {
@@ -73,7 +97,7 @@ describe('ReceiptEventsProcessor', () => {
       data: { bookingId: 'b1' },
     } as any);
 
-    expect(receipts.sendReceipt).not.toHaveBeenCalled();
+    expect(emailQueue.add).not.toHaveBeenCalled();
   });
 
   it('skips a booking that does not exist', async () => {

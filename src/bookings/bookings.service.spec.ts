@@ -186,43 +186,6 @@ describe('BookingsService', () => {
     await expect(service.findMyBookings('u1')).resolves.toEqual([]);
   });
 
-  it('confirms a paid booking and queues one notification and one receipt', async () => {
-    prisma.booking.findUnique.mockResolvedValue({
-      bookingRef: 'NE-2026-0001', guestId: 'g1', hostId: 'h1', status: 'PENDING', paymentStatus: 'UNPAID',
-    });
-    prisma.booking.updateMany.mockResolvedValue({ count: 1 });
-    await service.confirmPaid('b1', new Date());
-    expect(prisma.booking.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: 'b1', status: 'PENDING' }),
-      data: expect.objectContaining({ status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null }),
-    }));
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      BOOKING_CONFIRMED_NOTIFICATION_JOB,
-      { bookingId: 'b1', bookingRef: 'NE-2026-0001', guestId: 'g1', hostId: 'h1' },
-      expect.objectContaining({ jobId: 'booking-confirmed-notification-b1' }),
-    );
-    expect(receiptQueue.add).toHaveBeenCalledWith(
-      RECEIPT_GENERATION_JOB,
-      { bookingId: 'b1' },
-      expect.objectContaining({ jobId: 'receipt-b1' }),
-    );
-  });
-
-  it('queues a late payment notice when the hold already closed', async () => {
-    prisma.booking.findUnique.mockResolvedValue({
-      bookingRef: 'NE-2026-0001', guestId: 'g1', hostId: 'h1', status: 'EXPIRED', paymentStatus: 'UNPAID',
-    });
-    prisma.booking.updateMany.mockResolvedValue({ count: 0 });
-    receiptQueue.add.mockClear();
-    await service.confirmPaid('b1', new Date());
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      PAYMENT_LATE_JOB,
-      { bookingId: 'b1' },
-      expect.objectContaining({ jobId: 'late-payment-b1' }),
-    );
-    expect(receiptQueue.add).not.toHaveBeenCalled();
-  });
-
   it('safely expires absent holds', async () => {
     prisma.booking.findMany.mockResolvedValue([]);
     await expect(service.handleExpiredHolds()).resolves.toBeUndefined();

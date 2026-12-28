@@ -3,10 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { randomUUID } from 'node:crypto';
 import {
+  GatewayCallback,
   GatewayChargeRequest,
   GatewayChargeResult,
   PaymentGateway,
 } from './payment-gateway.types';
+import { readGatewayCallback } from './gateway-callback.util';
 import { toZambianLocalMsisdn } from './phone.util';
 
 @Injectable()
@@ -94,6 +96,15 @@ export class AirtelMoneyService implements PaymentGateway {
       providerRef,
       message: 'Approve the Airtel Money prompt on your phone.',
     };
+  }
+
+  parseCallback(payload: Record<string, any>): GatewayCallback {
+    return readGatewayCallback(payload, [
+      'id',
+      'transactionId',
+      'transaction_id',
+      'airtelMoneyId',
+    ]);
   }
 
   private async getToken(): Promise<string> {

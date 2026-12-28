@@ -2,10 +2,12 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import {
+  GatewayCallback,
   GatewayChargeRequest,
   GatewayChargeResult,
   PaymentGateway,
 } from './payment-gateway.types';
+import { readGatewayCallback } from './gateway-callback.util';
 
 @Injectable()
 export class EskrowService implements PaymentGateway {
@@ -85,5 +87,14 @@ export class EskrowService implements PaymentGateway {
         ? 'Continue on the Eskrow payment page to finish the payment.'
         : 'Eskrow received the payment request. Check the Eskrow app or your phone to finish the payment.',
     };
+  }
+
+  parseCallback(payload: Record<string, any>): GatewayCallback {
+    return readGatewayCallback(payload, [
+      'reference',
+      'transactionId',
+      'transaction_id',
+      'id',
+    ]);
   }
 }

@@ -1,12 +1,16 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 import { Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReceiptsService } from './receipts.service';
 import {
+  EMAIL_EVENTS_QUEUE,
   PACKAGE_RECEIPT_GENERATION_JOB,
   RECEIPT_EVENTS_QUEUE,
   RECEIPT_GENERATION_JOB,
+  SEND_RECEIPT_EMAIL_JOB,
 } from '../queues/queues.constants';
 
 @Processor(RECEIPT_EVENTS_QUEUE)
@@ -16,6 +20,7 @@ export class ReceiptEventsProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly receipts: ReceiptsService,
+    @InjectQueue(EMAIL_EVENTS_QUEUE) private readonly emailQueue: Queue,
   ) {
     super();
   }
@@ -31,6 +36,10 @@ export class ReceiptEventsProcessor extends WorkerHost {
     await this.processBookingReceipt(job.data.bookingId!);
   }
 
+  /**
+   * Builds the booking receipt, then adds one email job. The email job has one
+   * recipient: the guest. The host never gets the receipt email.
+   */
   private async processBookingReceipt(bookingId: string) {
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
@@ -49,8 +58,29 @@ export class ReceiptEventsProcessor extends WorkerHost {
       );
       return;
     }
+
     const payload = this.receipts.buildBookingPayload(booking);
-    await this.receipts.sendReceipt(payload);
+    const receipt = await this.receipts.generateReceipt(payload);
+
+    if (!payload.guestEmail) {
+      this.logger.warn(
+        `Receipt ${receipt.receiptNo} generated but no guest email is available to send it.`,
+      );
+      return;
+    }
+
+    await this.emailQueue.add(
+      SEND_RECEIPT_EMAIL_JOB,
+      {
+        bookingId,
+        to: payload.guestEmail,
+        subject: `Your receipt for ${payload.propertyName} (${payload.bookingRef})`,
+        html: receipt.html,
+        filename: receipt.filename,
+        pdfBase64: receipt.pdf.toString('base64'),
+      },
+      { jobId: `send-receipt-email-${bookingId}` },
+    );
   }
 
   private async processPackageReceipt(packageBookingId: string) {

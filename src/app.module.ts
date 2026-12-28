@@ -19,6 +19,7 @@ import { PoliciesModule } from './policies/policies.module';
 import { DisputesModule } from './disputes/disputes.module';
 import { QueuesModule } from './queues/queues.module';
 import { ReceiptsModule } from './receipts/receipts.module';
+import { OutboxModule } from './outbox/outbox.module';
 import { PackagesModule } from './packages/packages.module';
 import { HomeModule } from './home/home.module';
 import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor';
@@ -44,6 +45,7 @@ import { HostApplicationsModule } from './host-applications/host-applications.mo
     DisputesModule,
     QueuesModule,
     ReceiptsModule,
+    OutboxModule,
     PackagesModule,
     HomeModule,
     HostApplicationsModule,

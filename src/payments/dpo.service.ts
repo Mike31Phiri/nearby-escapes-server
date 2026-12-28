@@ -14,8 +14,6 @@ import type { User } from '@prisma/client';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import {
-  BOOKING_CONFIRM_PAID_JOB,
-  BOOKING_EVENTS_QUEUE,
   NOTIFICATION_EVENTS_QUEUE,
   PACKAGE_CONFIRM_PAID_JOB,
   PACKAGE_EVENTS_QUEUE,
@@ -23,9 +21,11 @@ import {
   PAYMENT_CALLBACK_JOB,
   PAYMENT_EVENTS_QUEUE,
   PAYMENT_FAILED_JOB,
+  PAYMENT_LATE_JOB,
 } from '../queues/queues.constants';
 import { BookingsService } from '../bookings/bookings.service';
 import { PackagesService } from '../packages/packages.service';
+import { BOOKING_PAID_EVENT } from '../outbox/outbox.service';
 
 @Injectable()
 export class DpoService {
@@ -40,7 +40,6 @@ export class DpoService {
     private bookings: BookingsService,
     private packages: PackagesService,
     @InjectQueue(PAYMENT_EVENTS_QUEUE) private paymentQueue: Queue,
-    @InjectQueue(BOOKING_EVENTS_QUEUE) private bookingQueue: Queue,
     @InjectQueue(PACKAGE_EVENTS_QUEUE) private packageQueue: Queue,
     @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
     private notificationQueue: Queue,
@@ -213,8 +212,10 @@ export class DpoService {
           include: { packageBooking: true },
         });
     if (!payment && !packagePayment) throw new NotFoundException('Payment transaction not found');
-    const guestId = payment?.booking.guestId ?? packagePayment!.packageBooking.guestId;
-    const bookingRef = payment?.booking.bookingRef ?? packagePayment!.packageBooking.bookingRef;
+    const guestId =
+      payment?.booking?.guestId ?? packagePayment!.packageBooking.guestId;
+    const bookingRef =
+      payment?.booking?.bookingRef ?? packagePayment!.packageBooking.bookingRef;
     if (
       guestId !== user.id &&
       user.role !== 'ADMIN' &&
@@ -300,41 +301,99 @@ export class DpoService {
     }
 
     const isSuccessful = status === 'SUCCESSFUL' || status === '000';
-
     const now = new Date();
-    // The payment service writes only the Payment table. The booking worker
-    // writes the booking row, then adds the notification and receipt jobs.
-    const recorded = await this.prisma.$transaction(async (tx) => {
+    const method =
+      payload.paymentMethod || payload.paymentType || payload.method || undefined;
+
+    // One transaction for the payment row, the booking row and the outbox row.
+    // Either all three are written or none of them.
+    const outcome = await this.prisma.$transaction(async (tx) => {
       const currentPayment = await tx.payment.findUniqueOrThrow({
         where: { id: payment.id },
       });
-      if (currentPayment.status === 'PAID') return false;
+
+      if (!isSuccessful) {
+        if (currentPayment.status === 'PAID') return 'IGNORED' as const;
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            status: 'FAILED',
+            method,
+            providerDetails: payload,
+            paidAt: null,
+          },
+        });
+        return 'FAILED' as const;
+      }
+
+      if (currentPayment.status === 'PAID') {
+        return 'IGNORED' as const;
+      }
+
       await tx.payment.update({
         where: { id: payment.id },
         data: {
-          status: isSuccessful ? 'PAID' : 'UNPAID',
-          method:
-            payload.paymentMethod || payload.paymentType || payload.method || undefined,
+          status: 'PAID',
+          method,
           providerDetails: payload,
-          paidAt: isSuccessful ? now : null,
+          paidAt: now,
         },
       });
-      return true;
+
+      if (!currentPayment.bookingId) return 'IGNORED' as const;
+
+      // Claim the open hold and mark it paid in the same step.
+      const confirmed = await tx.booking.updateMany({
+        where: {
+          id: currentPayment.bookingId,
+          status: 'PENDING',
+          expiresAt: { gt: now },
+        },
+        data: { status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null },
+      });
+
+      if (confirmed.count === 1) {
+        await tx.outboxEvent.create({
+          data: {
+            eventType: BOOKING_PAID_EVENT,
+            aggregateId: currentPayment.bookingId,
+            payload: { bookingId: currentPayment.bookingId },
+          },
+        });
+        return 'CONFIRMED' as const;
+      }
+
+      const booking = await tx.booking.findUnique({
+        where: { id: currentPayment.bookingId },
+        select: { status: true, paymentStatus: true },
+      });
+      if (booking?.status === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
+        return 'IGNORED' as const;
+      }
+
+      // The money arrived after the hold closed. The booking stays as it is.
+      // Detach the payment and keep the old booking for audit.
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          bookingId: null,
+          originalBookingId: currentPayment.bookingId,
+          reconciliationStatus: 'LATE_UNMATCHED',
+        },
+      });
+      return 'LATE' as const;
     });
 
-    if (isSuccessful) {
-      // A repeat add uses the same jobId. The worker ignores a booking that is
-      // already confirmed.
-      await this.bookingQueue.add(
-        BOOKING_CONFIRM_PAID_JOB,
-        {
-          bookingId: payment.bookingId,
-          paidAt: now.toISOString(),
-          transToken,
-        },
-        { jobId: `booking-confirm-paid-${payment.bookingId}` },
+    if (outcome === 'LATE') {
+      await this.notificationQueue.add(
+        PAYMENT_LATE_JOB,
+        { bookingId: payment.bookingId },
+        { jobId: `late-payment-${payment.bookingId}` },
       );
-    } else if (recorded) {
+      this.logger.warn(
+        `Payment ${payment.id} arrived after its booking hold closed; it waits for admin review.`,
+      );
+    } else if (outcome === 'FAILED' && payment.bookingId) {
       await this.notificationQueue.add(
         PAYMENT_FAILED_JOB,
         { bookingId: payment.bookingId },
@@ -342,9 +401,7 @@ export class DpoService {
       );
     }
 
-    this.logger.log(
-      `Payment ${transToken} recorded as ${isSuccessful ? 'PAID' : 'UNPAID'}; recorded=${recorded}`,
-    );
+    this.logger.log(`Payment ${transToken}: ${outcome}`);
   }
 
   private async processPackageCallback(packagePayment: any, payload: any) {

@@ -3,10 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { randomUUID } from 'node:crypto';
 import {
+  GatewayCallback,
   GatewayChargeRequest,
   GatewayChargeResult,
   PaymentGateway,
 } from './payment-gateway.types';
+import { readGatewayCallback } from './gateway-callback.util';
 import { toZambianLocalMsisdn } from './phone.util';
 
 @Injectable()
@@ -76,6 +78,15 @@ export class MtnMoneyService implements PaymentGateway {
       providerRef: referenceId,
       message: 'Approve the MTN MoMo prompt on your phone.',
     };
+  }
+
+  parseCallback(payload: Record<string, any>): GatewayCallback {
+    return readGatewayCallback(payload, [
+      'referenceId',
+      'reference_id',
+      'transactionId',
+      'id',
+    ]);
   }
 
   private async getToken(): Promise<string> {

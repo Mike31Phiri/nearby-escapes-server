@@ -25,7 +25,15 @@ export interface GatewayChargeResult {
  * and returns the gateway response. The gateway then sends the result to the
  * callback or webhook path.
  */
+export interface GatewayCallback {
+  providerRef: string;
+  successful: boolean;
+  method?: string;
+}
+
 export interface PaymentGateway {
   readonly name: GatewayName;
   initiate(request: GatewayChargeRequest): Promise<GatewayChargeResult>;
+  /** Reads the provider callback or webhook body. */
+  parseCallback(payload: Record<string, any>): GatewayCallback;
 }
