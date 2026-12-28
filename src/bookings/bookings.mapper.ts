@@ -74,7 +74,11 @@ export function toGuestBookingItem(
     null;
 
   let category: 'upcoming' | 'active' | 'recent' | 'cancelled' = 'upcoming';
-  if (b.status === 'CANCELLED' || b.status === 'EXPIRED') {
+  if (
+    b.status === 'CANCELLED' ||
+    b.status === 'EXPIRED' ||
+    b.status === 'FAILED'
+  ) {
     category = 'cancelled';
   } else if (b.status === 'COMPLETED') {
     category = 'recent';

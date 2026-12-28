@@ -389,6 +389,9 @@ model Booking {
   createdAt                      DateTime           @default(now())
   updatedAt                      DateTime           @updatedAt
   expiresAt                      DateTime?
+  // One key per checkout attempt. A retry with the same key never takes
+  // inventory twice and returns the booking from the first request.
+  idempotencyKey                 String?
   packageBookingId               String?
   packageInclusionId             String?
   packageInvoiceVerifiedAt       DateTime?
@@ -401,13 +404,15 @@ model Booking {
   guest                          User               @relation("GuestBookings", fields: [guestId], references: [id])
   host                           User               @relation("HostBookings", fields: [hostId], references: [id])
   property                       Property           @relation(fields: [propertyId], references: [id])
-  payment                        Payment?
+  payment                        Payment?           @relation("PaymentToBooking")
+  originalPayments               Payment[]          @relation("OriginalBookingPayments")
   payout                         Payout?
   invoice                        Invoice?
   disputes                       Dispute[]
   packageBooking                 PackageBooking?    @relation(fields: [packageBookingId], references: [id], onDelete: Cascade)
   packageInclusion               PackageInclusion?  @relation(fields: [packageInclusionId], references: [id], onDelete: SetNull)
 
+  @@unique([guestId, idempotencyKey])
   @@index([guestId, status, createdAt])
   @@index([hostId, status, createdAt])
   @@index([propertyId, type, status])
@@ -471,24 +476,59 @@ model TransportBooking {
   @@index([transportInventoryId, date])
 }
 
+/// A payment row. `bookingId` points at the booking this payment pays for.
+/// It is null while a late payment waits for an admin to rebook it. Then
+/// `originalBookingId` keeps the expired booking for audit.
+/// One row per side-effect event, written in the same transaction as the
+/// business change. A polling publisher moves each row to Redis.
+model OutboxEvent {
+  id          String       @id @default(uuid())
+  eventType   String
+  aggregateId String
+  payload     Json?
+  status      OutboxStatus @default(PENDING)
+  attempts    Int          @default(0)
+  availableAt DateTime     @default(now())
+  publishedAt DateTime?
+  lastError   String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([status, availableAt])
+  @@index([aggregateId])
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
 model Payment {
-  id               String        @id @default(uuid())
-  bookingId        String        @unique
-  userId           String
-  amount           Int
-  commissionAmount Int?
-  hostAmount       Int?
-  status           PaymentStatus @default(UNPAID)
-  provider         String?
-  providerRef      String?
-  method           String?
-  providerDetails  Json?
-  paidAt           DateTime?
-  receiptUrl       String?
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
-  booking          Booking       @relation(fields: [bookingId], references: [id])
-  user             User          @relation(fields: [userId], references: [id])
+  id                   String                @id @default(uuid())
+  bookingId            String?               @unique
+  originalBookingId    String?
+  userId               String
+  amount               Int
+  commissionAmount     Int?
+  hostAmount           Int?
+  status               PaymentStatus         @default(UNPAID)
+  reconciliationStatus PaymentReconciliation @default(NONE)
+  reconciledAt         DateTime?
+  reconciledBy         String?
+  provider             String?
+  providerRef          String?
+  method               String?
+  providerDetails      Json?
+  paidAt               DateTime?
+  receiptUrl           String?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  booking              Booking?              @relation("PaymentToBooking", fields: [bookingId], references: [id])
+  originalBooking      Booking?              @relation("OriginalBookingPayments", fields: [originalBookingId], references: [id])
+  user                 User                  @relation(fields: [userId], references: [id])
+
+  @@index([reconciliationStatus])
 }
 
 model Invoice {
@@ -922,6 +962,8 @@ enum BookingStatus {
   COMPLETED
   EXPIRED
   CHECKED_IN
+  // The 10-minute hold ended before payment. Inventory was released.
+  FAILED
 }
 
 enum InventoryStatus {
@@ -939,7 +981,18 @@ enum StayDateBlockStatus {
 enum PaymentStatus {
   UNPAID
   PAID
+  FAILED
   REFUNDED
+}
+
+/// NONE: normal payment. LATE_UNMATCHED: money arrived after the hold closed.
+/// RECONCILING: one admin claimed it and is creating a booking.
+/// RECONCILED: the payment is attached to the new booking.
+enum PaymentReconciliation {
+  NONE
+  RECONCILING
+  LATE_UNMATCHED
+  RECONCILED
 }
 
 enum CancellationPolicy {

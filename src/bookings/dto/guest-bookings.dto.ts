@@ -28,7 +28,13 @@ export class GuestBookingItemDto {
     enum: ['confirmed', 'checked_in', 'completed', 'cancelled', 'pending'],
     example: 'confirmed',
   })
-  status: 'confirmed' | 'checked_in' | 'completed' | 'cancelled' | 'pending';
+  status:
+    | 'confirmed'
+    | 'checked_in'
+    | 'completed'
+    | 'cancelled'
+    | 'failed'
+    | 'pending';
 
   @ApiProperty({
     enum: ['upcoming', 'active', 'recent', 'cancelled'],

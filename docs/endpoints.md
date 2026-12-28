@@ -123,6 +123,7 @@ On booking routes, `:id` accepts the booking id or the booking reference.
 | GET | `/bookings/grouped` | Guest | Bookings grouped by state. |
 | GET | `/bookings/:id` | Guest, Host, Admin | Booking detail. |
 | GET | `/bookings/:id/receipt` | Guest, Host, Admin | Paid booking receipt data. |
+| PATCH | `/bookings/:id` | Guest | Change details on an open 10-minute hold. Send `expectedUpdatedAt` to stop a stale write. |
 | POST | `/bookings/:id/cancel` | Guest, Host, Admin | Cancel, refund and reopen inventory. |
 | POST | `/bookings/:id/release` | Guest | Release a pending hold. |
 | POST | `/bookings/:id/check-in` | Host, Admin | Complete check-in. |
@@ -148,9 +149,16 @@ On booking routes, `:id` accepts the booking id or the booking reference.
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
+| POST | `/payments` | Guest | Pay an existing booking: `{ bookingId | bookingRef, provider, paymentMethod?, phone? }`. Provider: `dpo`, `airtel`, `mtn` or `eskrow`. |
+| POST | `/payments/initiate` | Guest | Older full-body start route. Same providers. |
 | POST | `/payments/dpo/initiate` | Guest | Create the DPO payment token. |
 | POST | `/payments/dpo/verify` | Guest | Verify a payment token. |
 | POST | `/payments/dpo/webhook` | Public | DPO server callback. |
+| POST | `/payments/airtel/callback` | Public | Airtel Money result callback. |
+| POST | `/payments/mtn/callback` | Public | MTN MoMo result callback. |
+| POST | `/payments/eskrow/callback` | Public | Eskrow result callback. |
+| GET | `/payments/late` | Admin | List late, unattached successful payments for review. |
+| POST | `/payments/:id/rebook` | Admin | Rebook a late payment on a new booking with new dates and listing. |
 
 ## Reviews
 

@@ -12,14 +12,15 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import {
   BOOKING_CANCELLED_NOTIFICATION_JOB,
+  BOOKING_EVENTS_QUEUE,
   BOOKING_CHECKED_IN_NOTIFICATION_JOB,
   BOOKING_CHECKED_OUT_NOTIFICATION_JOB,
   BOOKING_CONFIRMED_NOTIFICATION_JOB,
   BOOKING_CREATED_NOTIFICATION_JOB,
+  BOOKING_HOLD_EXPIRED_JOB,
   BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
   BOOKING_STATUS_UPDATED_NOTIFICATION_JOB,
   NOTIFICATION_EVENTS_QUEUE,
-  PAYMENT_LATE_JOB,
   RECEIPT_EVENTS_QUEUE,
   RECEIPT_GENERATION_JOB,
 } from '../queues/queues.constants';
@@ -30,7 +31,8 @@ import {
 } from './dto/guest-bookings.dto';
 import { GuestBookingItemDto } from './dto/guest-bookings.dto';
 import { CancelBookingResponseDto } from './dto/cancel-booking.dto';
-import { BookingStatus, PropertyStatus } from '@prisma/client';
+import { UpdateBookingDetailsDto } from './dto/update-booking-details.dto';
+import { BookingStatus, Prisma, PropertyStatus } from '@prisma/client';
 import {
   formatBooking,
   groupBookingsByCategory,
@@ -38,11 +40,23 @@ import {
 } from './bookings.mapper';
 
 const BOOKING_REFERENCE_LOCK_KEY = 94721531;
+const HOLD_WINDOW_MS = 10 * 60 * 1000;
+
+const BOOKING_RESPONSE_INCLUDE = {
+  property: true,
+  guest: true,
+  payment: true,
+  stayBooking: true,
+  experienceBooking: true,
+  transportBooking: true,
+} as const;
 
 @Injectable()
 export class BookingsService {
   constructor(
     private prisma: PrismaService,
+    @InjectQueue(BOOKING_EVENTS_QUEUE)
+    private readonly bookingQueue: Queue,
     @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
     private readonly notificationQueue: Queue,
     @InjectQueue(RECEIPT_EVENTS_QUEUE)
@@ -73,6 +87,38 @@ export class BookingsService {
     } catch (err: any) {
       this.logger.warn(
         `Could not queue receipt for booking ${bookingId}: ${err.message}`,
+      );
+    }
+  }
+
+  /** Adds the delayed 10-minute hold job. The timer lives in Redis. */
+  private async enqueueHoldExpiry(bookingId: string, expiresAt: Date) {
+    const delay = Math.max(0, expiresAt.getTime() - Date.now());
+    try {
+      await this.bookingQueue.add(
+        BOOKING_HOLD_EXPIRED_JOB,
+        { bookingId },
+        {
+          jobId: `booking-hold-expiry-${bookingId}`,
+          delay,
+          removeOnComplete: true,
+          removeOnFail: 50,
+        },
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `Could not queue hold expiry for booking ${bookingId}: ${err.message}`,
+      );
+    }
+  }
+
+  /** Removes the delayed hold job after the booking is paid or closed. */
+  private async cancelHoldExpiry(bookingId: string) {
+    try {
+      await this.bookingQueue.remove(`booking-hold-expiry-${bookingId}`);
+    } catch (err: any) {
+      this.logger.warn(
+        `Could not remove hold expiry for booking ${bookingId}: ${err.message}`,
       );
     }
   }
@@ -146,7 +192,11 @@ export class BookingsService {
     return new Date(timestamp);
   }
 
-  async create(userId: string | undefined, dto: CreateBookingDto) {
+  async create(
+    userId: string | undefined,
+    dto: CreateBookingDto,
+    options?: { guestId?: string },
+  ) {
     const propertyId = dto.propertyId || dto.listingId;
     if (!propertyId) {
       throw new BadRequestException('propertyId (or listingId) is required');
@@ -236,7 +286,8 @@ export class BookingsService {
 
     // Resolve the guest user. Both guest and host initiated bookings then use
     // the same date-based inventory reservation transaction below.
-    let guestUserId = isHostBookingForGuest ? undefined : userId;
+    let guestUserId =
+      options?.guestId ?? (isHostBookingForGuest ? undefined : userId);
     let guestUser = guestUserId
       ? await this.prisma.user.findUnique({ where: { id: guestUserId } })
       : null;
@@ -264,7 +315,8 @@ export class BookingsService {
     }
 
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + 10 * 60 * 1000);
+    const expiresAt = new Date(now.getTime() + HOLD_WINDOW_MS);
+    const idempotencyKey = dto.idempotencyKey?.trim() || null;
 
     const isSimulated =
       dto.simulatePayment === true ||
@@ -399,6 +451,24 @@ export class BookingsService {
     }
 
     const booking = await this.prisma.$transaction(async (tx) => {
+      // A retried request must not deduct inventory twice or make a second
+      // booking. A match on guest id, idempotency key, and listing returns the
+      // booking that the first request already holds.
+      if (idempotencyKey) {
+        const existing = await tx.booking.findFirst({
+          where: { guestId: guestUserId!, idempotencyKey },
+          include: BOOKING_RESPONSE_INCLUDE,
+        });
+        if (existing) {
+          if (existing.propertyId !== property.id) {
+            throw new ConflictException(
+              'This idempotency key belongs to a booking for another listing.',
+            );
+          }
+          return existing;
+        }
+      }
+
       let stayInventoryId: string | null = null;
       let experienceSlotId: string | null = null;
       let transportInventoryId: string | null = null;
@@ -477,6 +547,20 @@ export class BookingsService {
             'This experience slot does not have enough available capacity.',
           );
         }
+        // Take the seats before the booking row is written. The conditional
+        // update makes the check and the decrement one atomic step.
+        const held = await tx.experienceSlot.updateMany({
+          where: { id: expSlot.id, available: { gte: dto.guests } },
+          data: {
+            booked: { increment: dto.guests },
+            available: { decrement: dto.guests },
+          },
+        });
+        if (held.count !== 1) {
+          throw new ConflictException(
+            'This experience slot was just booked out. Try another date.',
+          );
+        }
         experienceSlotId = expSlot.id;
       } else if (property.type === 'TRANSPORT' && transportId) {
         const lockedInventories = await tx.$queryRaw<Array<{ id: string }>>`
@@ -498,6 +582,20 @@ export class BookingsService {
         if (!transInv) {
           throw new ConflictException(
             'This transport does not have enough available seats.',
+          );
+        }
+        // Take the seats before the booking row is written. The conditional
+        // update makes the check and the decrement one atomic step.
+        const held = await tx.transportInventory.updateMany({
+          where: { id: transInv.id, available: { gte: dto.guests } },
+          data: {
+            booked: { increment: dto.guests },
+            available: { decrement: dto.guests },
+          },
+        });
+        if (held.count !== 1) {
+          throw new ConflictException(
+            'This transport was just booked out. Try another date.',
           );
         }
         transportInventoryId = transInv.id;
@@ -525,6 +623,7 @@ export class BookingsService {
           customerPhone: dto.customerPhone || guestUser?.phone || '',
           customerEmail: dto.customerEmail || guestUser?.email || null,
           specialRequests: dto.specialRequests || null,
+          idempotencyKey,
           ...(isSimulated
             ? {
                 payment: {
@@ -576,21 +675,6 @@ export class BookingsService {
             guests: dto.guests,
           },
         });
-        const slotUpdate = await tx.experienceSlot.updateMany({
-          where: {
-            id: slotId,
-            available: { gte: dto.guests },
-          },
-          data: {
-            booked: { increment: dto.guests },
-            available: { decrement: dto.guests },
-          },
-        });
-        if (slotUpdate.count !== 1) {
-          throw new ConflictException(
-            'This experience slot does not have enough available capacity.',
-          );
-        }
       } else if (property.type === 'TRANSPORT' && transportId) {
         const inventoryId = transportInventoryId;
         if (!inventoryId || !dto.date) {
@@ -607,21 +691,6 @@ export class BookingsService {
             seats: dto.guests,
           },
         });
-        const inventoryUpdate = await tx.transportInventory.updateMany({
-          where: {
-            id: inventoryId,
-            available: { gte: dto.guests },
-          },
-          data: {
-            booked: { increment: dto.guests },
-            available: { decrement: dto.guests },
-          },
-        });
-        if (inventoryUpdate.count !== 1) {
-          throw new ConflictException(
-            'This transport does not have enough available seats.',
-          );
-        }
       }
 
       await tx.$queryRaw<Array<{ id: string }>>`
@@ -635,16 +704,29 @@ export class BookingsService {
 
       return tx.booking.findUniqueOrThrow({
         where: { id: createdBooking.id },
-        include: {
-          property: true,
-          guest: true,
-          payment: true,
-          stayBooking: true,
-          experienceBooking: true,
-          transportBooking: true,
-        },
+        include: BOOKING_RESPONSE_INCLUDE,
       });
+    }).catch(async (err: any) => {
+      // Two identical requests can pass the check together. The unique index
+      // lets only one write. The loser rolls back its inventory deduction and
+      // returns the winner's booking.
+      if (
+        idempotencyKey &&
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        const existing = await this.prisma.booking.findFirst({
+          where: { guestId: guestUserId!, idempotencyKey },
+          include: BOOKING_RESPONSE_INCLUDE,
+        });
+        if (existing) return existing;
+      }
+      throw err;
     });
+
+    if (!isSimulated && booking.expiresAt) {
+      await this.enqueueHoldExpiry(booking.id, booking.expiresAt);
+    }
 
     await this.enqueueNotification(
       isSimulated
@@ -654,7 +736,101 @@ export class BookingsService {
       `${isSimulated ? 'booking-confirmed' : 'booking-created'}-notification-${booking.id}`,
     );
 
-    return formatBooking(booking);
+    const formatted = formatBooking(booking);
+    return {
+      success: true,
+      bookingId: booking.id,
+      ...formatted,
+      booking: formatted,
+    };
+  }
+
+  /**
+   * Changes guest details on an open hold. It accepts only a booking that is
+   * still PENDING, not past its window, and unchanged since the guest read it.
+   * The conditional update is atomic, so a PATCH that races the hold timer
+   * either wins before the timer or gets a conflict.
+   */
+  async updateDetails(
+    id: string,
+    userId: string,
+    dto: UpdateBookingDetailsDto,
+  ) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        guestId: true,
+        status: true,
+        expiresAt: true,
+      },
+    });
+    if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.guestId !== userId) {
+      throw new ForbiddenException(
+        'Only the guest of this booking can change its details',
+      );
+    }
+    if (
+      booking.status === 'FAILED' ||
+      booking.status === 'CANCELLED' ||
+      booking.status === 'EXPIRED'
+    ) {
+      throw new ConflictException(
+        'This booking hold is closed and cannot change',
+      );
+    }
+    if (booking.status !== 'PENDING') {
+      throw new ConflictException(
+        'Booking details can change only while the hold is pending',
+      );
+    }
+    if (booking.expiresAt && booking.expiresAt <= new Date()) {
+      throw new ConflictException(
+        'The 10-minute hold has ended. Start a new booking.',
+      );
+    }
+
+    const data: Prisma.BookingUpdateManyMutationInput = {};
+    if (dto.customerName !== undefined) data.customerName = dto.customerName;
+    if (dto.customerPhone !== undefined) data.customerPhone = dto.customerPhone;
+    if (dto.customerEmail !== undefined) data.customerEmail = dto.customerEmail;
+    if (dto.specialRequests !== undefined) {
+      data.specialRequests = dto.specialRequests;
+    }
+    if (Object.keys(data).length === 0) {
+      throw new BadRequestException('Send at least one detail to change');
+    }
+
+    const expectedUpdatedAt = dto.expectedUpdatedAt
+      ? new Date(dto.expectedUpdatedAt)
+      : null;
+    if (expectedUpdatedAt && Number.isNaN(expectedUpdatedAt.getTime())) {
+      throw new BadRequestException('expectedUpdatedAt must be an ISO date');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const changed = await tx.booking.updateMany({
+        where: {
+          id,
+          guestId: userId,
+          status: 'PENDING',
+          expiresAt: { gt: new Date() },
+          ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),
+        },
+        data,
+      });
+      if (changed.count !== 1) {
+        throw new ConflictException(
+          'The booking changed or the hold ended. Reload the booking.',
+        );
+      }
+      const updated = await tx.booking.findUniqueOrThrow({
+        where: { id },
+        include: BOOKING_RESPONSE_INCLUDE,
+      });
+      return formatBooking(updated);
+    });
   }
 
   async releaseHold(id: string, userId: string) {
@@ -681,6 +857,8 @@ export class BookingsService {
       await this.restoreInventoryForBooking(tx, booking);
       await this.syncPropertyStatus(tx, booking.propertyId);
     });
+
+    await this.cancelHoldExpiry(id);
 
     return { success: true, message: 'Hold released successfully' };
   }
@@ -845,8 +1023,8 @@ export class BookingsService {
       );
     }
 
-    if (booking.status === 'CANCELLED') {
-      throw new BadRequestException('Booking already cancelled');
+    if (booking.status === 'CANCELLED' || booking.status === 'FAILED') {
+      throw new BadRequestException('Booking already closed');
     }
     if (booking.status === 'COMPLETED') {
       throw new BadRequestException('Cannot cancel completed booking');
@@ -931,6 +1109,8 @@ export class BookingsService {
       await this.syncPropertyStatus(tx, booking.propertyId);
       return upd;
     });
+
+    await this.cancelHoldExpiry(booking.id);
 
     // The log records who cancelled, the reason, and the money.
     this.logger.log(
@@ -1029,9 +1209,13 @@ export class BookingsService {
       );
     }
 
-    if (booking.status === 'CANCELLED' || booking.status === 'EXPIRED') {
+    if (
+      booking.status === 'CANCELLED' ||
+      booking.status === 'EXPIRED' ||
+      booking.status === 'FAILED'
+    ) {
       throw new BadRequestException(
-        'Cannot check in a cancelled or expired booking',
+        'Cannot check in a cancelled, failed, or expired booking',
       );
     }
 
@@ -1294,68 +1478,13 @@ export class BookingsService {
   }
 
   /**
-   * Confirms one paid booking. The payment worker adds the job after it writes
-   * the payment row. This worker writes the booking row, then adds one
-   * notification job and one receipt job.
+   * Ends one 10-minute hold. The delayed Redis job calls this, and the cron
+   * calls it as a safety net.
+   *
+   * The conditional update is the atomic claim: only one caller can move a
+   * PENDING, UNPAID booking to FAILED. A payment confirmation that wins first
+   * keeps the booking, and this method then restores nothing.
    */
-  async confirmPaid(bookingId: string, paidAt: Date): Promise<void> {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      select: {
-        bookingRef: true,
-        guestId: true,
-        hostId: true,
-        status: true,
-        paymentStatus: true,
-      },
-    });
-    if (!booking) return;
-
-    const confirmed = await this.prisma.$transaction(async (tx) => {
-      const transition = await tx.booking.updateMany({
-        where: {
-          id: bookingId,
-          status: 'PENDING',
-          expiresAt: { gt: paidAt },
-        },
-        data: {
-          status: 'CONFIRMED',
-          paymentStatus: 'PAID',
-          expiresAt: null,
-        },
-      });
-      return transition.count === 1;
-    });
-
-    if (confirmed) {
-      await this.enqueueNotification(
-        BOOKING_CONFIRMED_NOTIFICATION_JOB,
-        {
-          bookingId,
-          bookingRef: booking.bookingRef,
-          guestId: booking.guestId,
-          hostId: booking.hostId,
-        },
-        `booking-confirmed-notification-${bookingId}`,
-      );
-      await this.enqueueReceipt(bookingId);
-      return;
-    }
-
-    if (booking.status === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
-      return;
-    }
-
-    this.logger.error(
-      `Payment for booking ${booking.bookingRef} arrived after the hold closed; it needs refund or reconciliation.`,
-    );
-    await this.enqueueNotification(
-      PAYMENT_LATE_JOB,
-      { bookingId },
-      `late-payment-${bookingId}`,
-    );
-  }
-
   async expireHold(bookingId: string): Promise<boolean> {
     const now = new Date();
     const booking = await this.prisma.booking.findUnique({
@@ -1373,9 +1502,10 @@ export class BookingsService {
         where: {
           id: bookingId,
           status: 'PENDING',
+          paymentStatus: 'UNPAID',
           expiresAt: { lte: now },
         },
-        data: { status: 'CANCELLED', expiresAt: null },
+        data: { status: 'FAILED', expiresAt: null },
       });
       if (transition.count !== 1) return false;
       await this.restoreInventoryForBooking(tx, booking);
@@ -1395,69 +1525,36 @@ export class BookingsService {
   // ─── Scheduled Job: Auto-Expire PENDING Holds ──────────────────────────────────
 
   /**
-   * Runs every minute to find PENDING bookings whose 10-minute hold has expired,
-   * marks them as EXPIRED, restores inventory, and syncs property status.
+   * Runs every minute as a safety net for a lost Redis job. It finds PENDING
+   * UNPAID bookings past their window and calls expireHold for each one.
    */
   @Cron('*/60 * * * * *', {
     name: 'expire-pending-holds',
   })
   async handleExpiredHolds() {
-    const now = new Date();
-
-    const expiredBookings = await this.prisma.booking.findMany({
+    const overdue = await this.prisma.booking.findMany({
       where: {
         status: 'PENDING',
-        expiresAt: { lt: now },
+        paymentStatus: 'UNPAID',
+        expiresAt: { lt: new Date() },
       },
-      include: {
-        stayBooking: true,
-        experienceBooking: true,
-        transportBooking: true,
-      },
+      select: { id: true, bookingRef: true },
+      take: 100,
     });
 
-    if (expiredBookings.length === 0) {
+    if (overdue.length === 0) {
       return;
     }
 
-    this.logger.log(
-      `Found ${expiredBookings.length} expired hold(s). Processing...`,
-    );
+    this.logger.log(`Found ${overdue.length} expired hold(s). Processing...`);
 
     const processed: string[] = [];
     const errored: string[] = [];
 
-    for (const booking of expiredBookings) {
+    for (const booking of overdue) {
       try {
-        const claimed = await this.prisma.$transaction(async (tx) => {
-          const transition = await tx.booking.updateMany({
-            where: {
-              id: booking.id,
-              status: 'PENDING',
-              expiresAt: { lt: now },
-            },
-            // The conditional transition claims this hold for one scheduler
-            // instance. Concurrent instances get count 0 and must not release
-            // the same inventory a second time.
-            data: { status: 'EXPIRED', expiresAt: null },
-          });
-
-          if (transition.count !== 1) {
-            return false;
-          }
-
-          await this.restoreInventoryForBooking(tx, booking);
-          await this.syncPropertyStatus(tx, booking.propertyId);
-          return true;
-        });
-
-        if (claimed) {
+        if (await this.expireHold(booking.id)) {
           processed.push(booking.bookingRef);
-          await this.enqueueNotification(
-            BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
-            { bookingId: booking.id },
-            `hold-expired-notification-${booking.id}`,
-          );
         }
       } catch (err: any) {
         this.logger.error(

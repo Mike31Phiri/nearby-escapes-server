@@ -15,6 +15,7 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import { BookingsService } from './bookings.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
+import { UpdateBookingDetailsDto } from './dto/update-booking-details.dto';
 import {
   GuestBookingsGroupedDto,
   GuestBookingItemDto,
@@ -80,6 +81,32 @@ export class BookingsController {
   }
 
   @UseGuards(JwtAuthGuard)
+<<<<<<< HEAD
+=======
+  @Get(':id/receipt')
+  @Version(['1', VERSION_NEUTRAL])
+  @ApiOperation({ summary: 'Get paid booking receipt for the guest, host, or admin' })
+  getReceipt(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.bookingsService.getReceipt(id, user.id, user.role);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch(':id')
+  @Version(['1', VERSION_NEUTRAL])
+  @ApiOperation({
+    summary:
+      'Change guest details on an open 10-minute hold. Only a PENDING booking that is not past its window accepts it.',
+  })
+  updateDetails(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() dto: UpdateBookingDetailsDto,
+  ) {
+    return this.bookingsService.updateDetails(id, user.id, dto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+>>>>>>> 6de13616a8d523a963f78d88985cc022f8ce4dd5
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

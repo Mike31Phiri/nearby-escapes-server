@@ -7,33 +7,36 @@ All API routes use the `/api` prefix. Workers run in the same NestJS process.
 | Queue | Producer | Worker | What it does |
 | --- | --- | --- | --- |
 | `payment-events` | `DpoService.handleCallback` | `PaymentCallbackProcessor` | Runs `DpoService.processCallback`. |
-| `booking-events` | `DpoService.processCallback` | `BookingEventsProcessor` | Confirms one paid booking, then adds its notification and receipt jobs. |
+| `booking-events` | `BookingsService.create` | `BookingEventsProcessor` | Ends one expired hold. |
 | `package-events` | `PackagesService.book`, `DpoService.processPackageCallback` | `PackageEventsProcessor` | Expires one package hold, or confirms one paid package booking. |
 | `notification-events` | Booking and package code | `NotificationEventsProcessor` | Writes in-app notifications and sends email. |
-| `receipt-events` | Booking and package code | `ReceiptEventsProcessor` | Builds the PDF and HTML receipt, then emails the guest. |
+| `receipt-events` | Outbox publisher and booking code | `ReceiptEventsProcessor` | Builds the PDF and HTML receipt, then adds `send-receipt-email`. |
+| `email-events` | Receipt worker | `EmailEventsProcessor` | Sends the receipt email to the guest only. |
+| Postgres outbox | Payment worker, admin rebook | `OutboxPublisher` (polls every 2 s) | Moves `booking.status.Paid` rows to Redis. |
 
 ## Jobs
 
 | Job | Queue | Data | Producer | Consumer action |
 | --- | --- | --- | --- | --- |
 | `payment-callback` | `payment-events` | DPO callback payload | `DpoService.handleCallback` | Reads and updates the payment. |
-| `booking-confirm-paid` | `booking-events` | `{ bookingId, paidAt, transToken }` | `DpoService.processCallback` | `BookingsService.confirmPaid`: writes `CONFIRMED` and `PAID` on the booking, then adds `booking-confirmed-notification` and `generate-receipt`. If the hold already closed, adds `payment-late` instead. |
 | `package-confirm-paid` | `package-events` | `{ packageBookingId, paidAt, transToken }` | `DpoService.processPackageCallback` | `PackagesService.confirmPaid`: writes `CONFIRMED` and `PAID` on the package booking and its items, then adds `package-confirmed-notification` and `generate-package-receipt`. If the hold already closed, adds `package-payment-late` instead. |
+| `booking-hold-expired` | `booking-events` | `{ bookingId }` | `BookingsService.create` (delay 10 minutes) | `BookingsService.expireHold`: writes `FAILED` and restores inventory when the booking is still `PENDING` and `UNPAID`. |
 | `package-hold-expired` | `package-events` | `{ packageBookingId }` | `PackagesService.book` | `PackagesService.expireHold`. |
 | `booking-created-notification` | `notification-events` | `{ bookingId }` | `BookingsService.create` | Guest and host "booking received" message and email. |
-| `booking-confirmed-notification` | `notification-events` | `{ bookingId, bookingRef, guestId, hostId }` | `BookingsService.create` (simulated payment) and `BookingsService.confirmPaid` | Guest and host "booking confirmed" message and email. |
+| `booking-confirmed-notification` | `notification-events` | `{ bookingId }` | Outbox publisher (`booking.status.Paid`) and `BookingsService.create` (simulated payment) | Guest and host "booking confirmed" message and email. |
 | `booking-cancelled-notification` | `notification-events` | `{ bookingId, cancelledBy }` | `BookingsService.cancel` | Guest and host cancellation message and email. |
 | `booking-status-updated-notification` | `notification-events` | `{ bookingId, status }` | `BookingsService.updateStatus` | Guest status email. |
 | `booking-checked-in-notification` | `notification-events` | `{ bookingId }` | `BookingsService.checkIn` | Guest "check-in completed" message. |
 | `booking-checked-out-notification` | `notification-events` | `{ bookingId }` | `BookingsService.checkOut` | Guest "check-out completed" message. |
 | `booking-hold-expired-notification` | `notification-events` | `{ bookingId }` | `BookingsService.expireHold` and the booking expiry cron | Guest and host hold-expired message. |
 | `payment-failed` | `notification-events` | `{ bookingId }` | `DpoService.processCallback` | Guest retry message and email. |
-| `payment-late` | `notification-events` | `{ bookingId }` | `BookingsService.confirmPaid` | Guest late-payment message. |
+| `payment-late` | `notification-events` | `{ bookingId }` | `DpoService.processCallback` | Guest late-payment message. |
 | `package-confirmed-notification` | `notification-events` | `{ packageBookingId, bookingRef, guestId }` | `PackagesService.confirmPaid` | Guest and included hosts package-paid message. |
 | `package-payment-failed` | `notification-events` | `{ packageBookingId }` | `DpoService.processPackageCallback` | Guest retry message. |
 | `package-payment-late` | `notification-events` | `{ packageBookingId }` | `PackagesService.confirmPaid` | Guest late-payment message. |
 | `package-hold-expired-notification` | `notification-events` | `{ packageBookingId }` | `PackagesService.expireHold` and the package expiry cron | Guest package-hold-expired message. |
-| `generate-receipt` | `receipt-events` | `{ bookingId }` | `BookingsService.confirmPaid` and `BookingsService.checkOut` | Builds the PDF and HTML, then emails the guest. |
+| `generate-receipt` | `receipt-events` | `{ bookingId }` | Outbox publisher (`booking.status.Paid`) and `BookingsService.checkOut` | Builds the PDF and HTML, then adds `send-receipt-email`. |
+| `send-receipt-email` | `email-events` | `{ bookingId, to, subject, html, filename, pdfBase64 }` | `ReceiptEventsProcessor` | `MailService.sendReceiptEmail` to the guest address only. |
 | `generate-package-receipt` | `receipt-events` | `{ packageBookingId, bookingRef }` | `PackagesService.confirmPaid` | Builds the package receipt and emails the guest. |
 
 ## Flows
@@ -46,15 +49,28 @@ All API routes use the `/api` prefix. Workers run in the same NestJS process.
 
 A simulated payment uses `booking-confirmed-notification` instead.
 
-### 2. Guest pays
+### 2. Guest pays (outbox flow)
 
-1. `POST /api/payments/dpo/initiate` writes an `UNPAID` payment and the provider token.
-2. The DPO webhook adds `payment-callback`.
-3. `PaymentCallbackProcessor` runs `DpoService.processCallback`.
-4. The payment transaction writes only the payment row. On a successful payment it adds `booking-confirm-paid` to `booking-events`.
-5. `BookingEventsProcessor` calls `BookingsService.confirmPaid`. It writes `CONFIRMED` and `PAID` on the booking in one transaction.
-6. After the booking write, it adds two jobs: `booking-confirmed-notification` to `notification-events` and `generate-receipt` to `receipt-events`.
-7. The notification worker sends one confirmation to the guest and host. The receipt worker builds the PDF and emails it.
+1. `POST /api/bookings` takes `idempotencyKey` and `listingId` (plus dates and guests). One transaction takes inventory and writes the booking. The response has `success: true`, `bookingId` and the booking. A repeat with the same key returns the same booking.
+2. `PATCH /api/bookings/:id` adds the guest details on the open hold.
+3. `POST /api/payments` takes `bookingId` or `bookingRef` and `provider`, plus `phone` for mobile money. A gateway returns its payment page. The server writes an `UNPAID` payment with the provider reference.
+4. The provider callback (`/payments/dpo/webhook`, `/payments/airtel/callback`, `/payments/mtn/callback`, `/payments/eskrow/callback`) adds one `payment-callback` job.
+5. `DpoService.processCallback` runs one transaction:
+   - writes the payment row (`PAID`, or `FAILED` when the provider refuses),
+   - moves the booking from `PENDING` to `CONFIRMED` with `PAID` when the hold is open,
+   - writes one `OutboxEvent` with `eventType = booking.status.Paid`.
+   If the hold already closed, the payment becomes `LATE_UNMATCHED` with `bookingId = null` and `originalBookingId = old booking`. The booking stays `FAILED`.
+6. `OutboxPublisher` polls `OutboxEvent` every 2 seconds with `FOR UPDATE SKIP LOCKED`. It moves each `booking.status.Paid` row to Redis as `booking-confirmed-notification` and `generate-receipt`, then marks the row `PUBLISHED`.
+7. The receipt worker builds the PDF and adds `send-receipt-email` to `email-events` with the guest email.
+8. The email worker sends the receipt to the guest only.
+
+A duplicate or out-of-order callback finds the payment already `PAID` and stops. No second outbox row is written.
+
+### 2b. Late payment and admin rebook
+
+1. An admin lists late payments with `GET /api/payments/late`.
+2. `POST /api/payments/:id/rebook` takes the new dates and listing. The admin claims the payment (`LATE_UNMATCHED` to `RECONCILING`), creates the new booking through the normal atomic inventory path with the original guest, then in one transaction attaches the payment (`RECONCILED`), sets the new booking `CONFIRMED` and `PAID`, and writes one `booking.status.Paid` outbox row.
+3. If inventory is gone or the link fails, the claim goes back to `LATE_UNMATCHED` and the new booking is cancelled. The admin picks other dates or refunds.
 
 Package payments follow the same path with `package-confirm-paid`, `package-confirmed-notification` and `generate-package-receipt`.
 
@@ -84,19 +100,22 @@ Package payments follow the same path with `package-confirm-paid`, `package-conf
 
 ### 7. Hold expiry
 
-- The booking cron runs every minute and claims expired `PENDING` bookings. For each claimed booking it reopens inventory and adds `booking-hold-expired-notification`.
+- `POST /api/bookings` writes the booking and adds `booking-hold-expired` to `booking-events` with a 10-minute delay. Redis keeps the timer.
+- The delayed job claims the booking with one conditional update. If it is still `PENDING` and `UNPAID`, the booking becomes `FAILED`, inventory goes back, and `booking-hold-expired-notification` tells the guest.
+- The booking cron runs every minute as a safety net and calls the same `expireHold`.
 - The package cron runs every minute and calls `expireHold`. The package hold job also runs after the 10-minute delay.
-- A DPO initiate call also expires a hold that is already past its window.
+- Any gateway initiate call also expires a hold that is already past its window.
 
 ### 8. Job rules
 
-- Each payment worker run writes one payment row and adds one confirm job. The job has a stable `jobId`, so a repeat add does not create a second job.
-- The booking worker is the only worker that writes the booking row for a payment. It adds one notification job and one receipt job only when the booking changes to `CONFIRMED`.
-- The receipt worker does not add notification jobs. The notification worker runs once per successful booking.
+- Payment settlement is one transaction: payment row, booking row and outbox row commit together.
+- Redis jobs never start from the payment code for a booking payment. The outbox publisher starts the fan-out after the commit.
+- The outbox publisher claims rows with `FOR UPDATE SKIP LOCKED`. A failed publish retries with a growing delay and is marked `FAILED` after 10 attempts.
+- Job ids are stable, so a repeated publish does not add a second notification or receipt.
 
 ## Notes
 
 - All jobs use a stable `jobId`. A repeat add does not create a second job.
 - Default retry is 5 attempts with exponential backoff. Payment callbacks use 8 attempts.
 - Email is disabled when `NODE_ENV` is not `production`.
-- The payment service still calls `expireHold` on booking and package services in the DPO initiate path when a hold is already past its window.
+- The payment service still calls `expireHold` on booking and package services in the initiate path when a hold is already past its window.
