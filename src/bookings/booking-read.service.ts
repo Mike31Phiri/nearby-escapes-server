@@ -29,12 +29,9 @@ export class BookingReadService {
       include: {
         property: {
           include: {
-            images: { orderBy: { sortOrder: 'asc' }, take: 1 },
-            host: {
-              select: {
-                id: true,
-                name: true,
-                phone: true,
+            partner: {
+              include: {
+                user: { select: { id: true, name: true, phone: true } },
               },
             },
           },
@@ -53,7 +50,7 @@ export class BookingReadService {
             include: {
               inclusions: {
                 orderBy: { sortOrder: 'asc' },
-                include: { property: { select: { location: true } } },
+                include: { property: { select: { city: true } } },
               },
             },
           },
@@ -124,14 +121,11 @@ export class BookingReadService {
       include: {
         property: {
           include: {
-            host: {
-              select: {
-                id: true,
-                name: true,
-                phone: true,
+            partner: {
+              include: {
+                user: { select: { id: true, name: true, phone: true } },
               },
             },
-            images: { orderBy: { sortOrder: 'asc' }, take: 1 },
           },
         },
         stayBooking: true,
@@ -153,6 +147,58 @@ export class BookingReadService {
     return formatBooking(booking);
   }
 
+<<<<<<< HEAD
+=======
+  async getReceipt(id: string, userId: string, userRole: string) {
+    const booking = await this.prisma.booking.findFirst({
+      where: { OR: [{ id }, { bookingRef: id }] },
+      include: {
+        property: { select: { title: true } },
+        payment: {
+          select: {
+            id: true,
+            amount: true,
+            status: true,
+            provider: true,
+            providerRef: true,
+            receiptUrl: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
+      },
+    });
+
+    if (!booking) throw new NotFoundException('Booking not found');
+    if (
+      booking.guestId !== userId &&
+      booking.hostId !== userId &&
+      userRole !== 'ADMIN' &&
+      userRole !== 'SUPER_ADMIN'
+    ) {
+      throw new ForbiddenException();
+    }
+    if (!booking.payment || booking.payment.status !== 'PAID') {
+      throw new BadRequestException(
+        'A payment receipt is available after the booking is paid',
+      );
+    }
+
+    return {
+      bookingRef: booking.bookingRef,
+      propertyName: booking.property.title,
+      amount: booking.payment.amount,
+      currency: booking.currency,
+      status: booking.payment.status.toLowerCase(),
+      provider: booking.payment.provider,
+      transactionReference: booking.payment.providerRef,
+      receiptUrl: booking.payment.receiptUrl,
+      paidAt: booking.payment.updatedAt,
+      issuedAt: booking.payment.createdAt,
+    };
+  }
+
+>>>>>>> 75c823f3e6a058d97b5117338184d8471e5c2b45
   async findMyBookings(userId: string, role?: string) {
     const where: any = {};
     if (role === 'host') {
@@ -166,11 +212,7 @@ export class BookingReadService {
       include: {
         property: {
           include: {
-            host: {
-              select: {
-                name: true,
-              },
-            },
+            partner: { select: { businessName: true } },
           },
         },
         stayBooking: true,
@@ -190,9 +232,7 @@ export class BookingReadService {
           include: {
             inclusions: {
               orderBy: { sortOrder: 'asc' },
-              include: {
-                property: { include: { images: { orderBy: { sortOrder: 'asc' }, take: 1 } } },
-              },
+              include: { property: true },
             },
           },
         },
@@ -234,8 +274,8 @@ export class BookingReadService {
         id: booking.package.id,
         name: booking.package.title,
         vertical: 'package',
-        location: booking.package.inclusions.map((item: any) => item.property.location).filter(Boolean).join(' · '),
-        image: booking.package.imageUrl || booking.package.inclusions[0]?.property.images?.[0]?.url || null,
+        location: booking.package.inclusions.map((item: any) => item.property?.city).filter(Boolean).join(' · '),
+        image: booking.package.imageUrl || null,
       },
       guests: booking.guests,
       dates: { startDate: booking.startDate.toISOString().slice(0, 10) },

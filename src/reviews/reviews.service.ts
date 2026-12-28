@@ -11,7 +11,7 @@ export class ReviewsService {
     if (!propertyId) throw new BadRequestException('propertyId or listingId is required');
 
     // Verify the property exists
-    const property = await this.prisma.property.findUnique({ where: { id: propertyId } });
+    const property = await this.prisma.listing.findUnique({ where: { id: propertyId } });
     if (!property) throw new NotFoundException('Property not found');
 
     // If bookingRef provided, verify the user has a completed booking
@@ -51,7 +51,7 @@ export class ReviewsService {
   }
 
   async findByProperty(propertyId: string) {
-    const property = await this.prisma.property.findUnique({ where: { id: propertyId } });
+    const property = await this.prisma.listing.findUnique({ where: { id: propertyId } });
     if (!property) throw new NotFoundException('Property not found');
 
     const reviews = await this.prisma.review.findMany({
@@ -72,15 +72,15 @@ export class ReviewsService {
       where: { guestId: userId },
       include: {
         guest: { select: { name: true, avatar: true } },
-        property: { select: { name: true } },
+        property: { select: { title: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
 
     return reviews.map((r) => ({
       ...this.formatReview(r),
-      propertyName: (r as any).property?.name || null,
-      listingName: (r as any).property?.name || null,
+      propertyName: (r as any).property?.title || null,
+      listingName: (r as any).property?.title || null,
     }));
   }
 

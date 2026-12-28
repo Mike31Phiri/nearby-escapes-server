@@ -81,7 +81,7 @@ export class PaymentsService {
       customer: { name, phone, email },
       listing: {
         id: booking.property.id,
-        name: booking.property.name,
+        name: booking.property.title,
         type: String(booking.property.type || '').toLowerCase(),
       },
       details: { guests: 1 },

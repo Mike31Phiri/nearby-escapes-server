@@ -9,7 +9,6 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { BullModule } from '@nestjs/bullmq';
 import { QueuesModule } from '../queues/queues.module';
 import {
-  BOOKING_EVENTS_QUEUE,
   NOTIFICATION_EVENTS_QUEUE,
   PACKAGE_EVENTS_QUEUE,
   PAYMENT_EVENTS_QUEUE,
@@ -25,7 +24,6 @@ import { PackagesModule } from '../packages/packages.module';
     PackagesModule,
     QueuesModule,
     BullModule.registerQueue({ name: PAYMENT_EVENTS_QUEUE }),
-    BullModule.registerQueue({ name: BOOKING_EVENTS_QUEUE }),
     BullModule.registerQueue({ name: PACKAGE_EVENTS_QUEUE }),
     BullModule.registerQueue({ name: NOTIFICATION_EVENTS_QUEUE }),
   ],

@@ -139,9 +139,9 @@ export function toGuestBookingItem(
     id: b.id,
     bookingRef: b.bookingRef,
     listingId: b.propertyId,
-    listingTitle: property?.name || 'Listing',
-    listingImage: property?.images?.[0]?.url || '',
-    location: property?.location || '',
+    listingTitle: property?.title || 'Listing',
+    listingImage: '',
+    location: property?.city || '',
     vertical,
     status: mappedStatus,
     category,
@@ -163,8 +163,11 @@ export function toGuestBookingItem(
       b.payment?.status?.toLowerCase() ||
       b.paymentStatus?.toLowerCase() ||
       'unpaid',
-    hostName: property?.host?.name || 'Host',
-    hostPhone: property?.host?.phone || undefined,
+    hostName:
+      property?.partner?.businessName ||
+      property?.partner?.user?.name ||
+      'Host',
+    hostPhone: property?.partner?.phone || undefined,
     createdAt: b.createdAt.toISOString(),
   };
 }
@@ -205,7 +208,7 @@ export function toGuestPackageBookingItem(
     listingTitle: booking.package?.title || 'Package',
     listingImage: booking.package?.imageUrl || '',
     location: (booking.package?.inclusions || [])
-      .map((item: any) => item.property?.location)
+      .map((item: any) => item.property?.city)
       .filter(Boolean)
       .join(' · '),
     vertical: 'package',
@@ -228,7 +231,7 @@ export function toGuestPackageBookingItem(
 export function formatBooking(booking: any): any {
   const property = booking.property;
   const guest = booking.guest;
-  const unitName = property?.name || null;
+  const unitName = property?.title || null;
 
   const now = Date.now();
   const expiresAt = booking.expiresAt ? new Date(booking.expiresAt) : null;
@@ -267,19 +270,27 @@ export function formatBooking(booking: any): any {
     type: property?.type?.toLowerCase() || null,
     property: {
       id: booking.propertyId,
-      name: property?.name || 'Nearby Escapes Property',
+      name: property?.title || 'Nearby Escapes Property',
       vertical: (property?.type || 'stay').toLowerCase(),
-      location: property?.location || 'Zambia',
-      address: property?.location || 'Plot 45, Riverfront Road, Livingstone',
+      location: property?.city || 'Zambia',
+      address: property?.city || 'Plot 45, Riverfront Road, Livingstone',
       image:
-        property?.images?.[0]?.url ||
         'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=800&q=80',
     },
     host: {
-      id: property?.host?.id || booking.hostId,
-      name: property?.host?.name || 'Mwamba Chali',
-      phone: property?.host?.phone || '+260 97 1234567',
-      whatsapp: property?.host?.phone || '+260 97 1234567',
+      id: property?.partner?.userId || booking.hostId,
+      name:
+        property?.partner?.businessName ||
+        property?.partner?.user?.name ||
+        'Mwamba Chali',
+      phone:
+        property?.partner?.phone ||
+        property?.partner?.user?.phone ||
+        '+260 97 1234567',
+      whatsapp:
+        property?.partner?.phone ||
+        property?.partner?.user?.phone ||
+        '+260 97 1234567',
     },
     dates: {
       checkIn: checkInDate
@@ -312,15 +323,15 @@ export function formatBooking(booking: any): any {
     instructions: {
       checkInProcedure:
         'Self check-in with keypad. Code will be sent on morning of arrival.',
-      directions: property?.location
-        ? `Follow road to ${property.location}. Gate is on the left.`
+      directions: property?.city
+        ? `Follow road to ${property.city}. Gate is on the left.`
         : 'Follow main road to gate.',
       houseRules: ['No smoking inside chalets', 'Quiet hours after 22:00'],
     },
     propertyId: booking.propertyId,
-    propertyName: property?.name || null,
+    propertyName: property?.title || null,
     listingId: booking.propertyId,
-    listingName: property?.name || null,
+    listingName: property?.title || null,
     stayId: booking.stayId || null,
     experienceId: booking.experienceId || null,
     transportId: booking.transportId || null,

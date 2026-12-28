@@ -26,7 +26,7 @@ interface ReceiptBookingSource {
   customerEmail?: string | null;
   customerPhone?: string | null;
   guest?: { name?: string | null; email?: string | null; phone?: string | null } | null;
-  property?: { name?: string | null } | null;
+  property?: { title?: string | null } | null;
   payment?: ReceiptPaymentSource | null;
   stayBooking?: {
     checkIn?: Date | string | null;
@@ -141,7 +141,7 @@ export class ReceiptsService {
         booking.experienceBooking?.guests ??
         booking.transportBooking?.seats ??
         1,
-      propertyName: booking.property?.name || 'Nearby Escapes',
+      propertyName: booking.property?.title || 'Nearby Escapes',
       checkIn: this.toIso(checkIn),
       checkOut: this.toIso(checkOut),
       nights: nightsBetween(checkIn, checkOut),

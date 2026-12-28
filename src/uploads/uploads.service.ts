@@ -19,11 +19,10 @@ export class UploadsService {
 
   /**
    * Upload one or more files to S3 and return their URLs.
-   * Falls back to local storage path if S3 is not configured.
+   * Falls back to a local storage path if S3 is not configured.
    */
   async uploadFiles(files: UploadFile[], folder?: string): Promise<string[]> {
     const urls: string[] = [];
-
     for (const file of files) {
       if (this.s3.isEnabled()) {
         const result = await this.s3.upload(file.buffer, file.originalname, {
@@ -32,170 +31,74 @@ export class UploadsService {
         });
         urls.push(result.url);
       } else {
-        this.logger.warn('S3 not configured – using placeholder URL');
+        this.logger.warn('S3 not configured - using placeholder URL');
         const key = `${folder || 'uploads'}/${file.originalname}`;
         urls.push(`/${key}`);
       }
     }
-
     return urls;
   }
 
   async deletePhoto(url: string) {
     if (this.s3.isEnabled()) {
-      await this.s3
-        .deleteOne(url)
-        .catch((err) =>
-          this.logger.error(
-            `Failed to delete S3 object: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          ),
-        );
+      await this.s3.deleteOne(url).catch((err) =>
+        this.logger.error(
+          `Failed to delete S3 object: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        ),
+      );
     }
     return { deleted: url };
   }
 
-  // ── Sub-entity image management (Stay / Experience / Transport) ─────────────
+  // The MVP catalogue holds no image tables. These endpoints still upload
+  // files and return the URLs, so the partner UI keeps the same contract.
+  private async displayImages(ownerId: string, folder: string, files: UploadFile[]) {
+    const urls = await this.uploadFiles(files, folder);
+    return urls.map((url, index) => ({
+      id: `${ownerId}-${index}`,
+      url,
+      sortOrder: index,
+    }));
+  }
 
-  async getStayImages(stayId: string) {
-    return this.prisma.stayImage.findMany({
-      where: { stayId },
-      orderBy: { sortOrder: 'asc' },
-    });
+  async getStayImages(_stayId: string) {
+    return [] as Array<{ id: string; url: string; sortOrder: number }>;
   }
 
   async addStayImages(stayId: string, files: UploadFile[]) {
-    const urls = await this.uploadFiles(files, `stays/${stayId}`);
-    const lastSort =
-      (
-        await this.prisma.stayImage.findFirst({
-          where: { stayId },
-          orderBy: { sortOrder: 'desc' },
-          select: { sortOrder: true },
-        })
-      )?.sortOrder ?? -1;
-
-    await this.prisma.stayImage.createMany({
-      data: urls.map((url, i) => ({
-        stayId,
-        url,
-        sortOrder: lastSort + 1 + i,
-      })),
-    });
-
-    return this.getStayImages(stayId);
+    return this.displayImages(stayId, `stays/${stayId}`, files);
   }
 
-  async deleteStayImage(stayId: string, url: string) {
-    if (this.s3.isEnabled()) {
-      await this.s3
-        .deleteOne(url)
-        .catch((err) =>
-          this.logger.error(
-            `Failed to delete S3 object: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          ),
-        );
-    }
-    await this.prisma.stayImage.deleteMany({
-      where: { stayId, url },
-    });
-    return this.getStayImages(stayId);
+  async deleteStayImage(_stayId: string, url: string) {
+    await this.deletePhoto(url);
+    return [] as Array<{ id: string; url: string; sortOrder: number }>;
   }
 
-  async getExperienceImages(experienceId: string) {
-    return this.prisma.experienceImage.findMany({
-      where: { experienceId },
-      orderBy: { sortOrder: 'asc' },
-    });
+  async getExperienceImages(_experienceId: string) {
+    return [] as Array<{ id: string; url: string; sortOrder: number }>;
   }
 
   async addExperienceImages(experienceId: string, files: UploadFile[]) {
-    const urls = await this.uploadFiles(files, `experiences/${experienceId}`);
-    const lastSort =
-      (
-        await this.prisma.experienceImage.findFirst({
-          where: { experienceId },
-          orderBy: { sortOrder: 'desc' },
-          select: { sortOrder: true },
-        })
-      )?.sortOrder ?? -1;
-
-    await this.prisma.experienceImage.createMany({
-      data: urls.map((url, i) => ({
-        experienceId,
-        url,
-        sortOrder: lastSort + 1 + i,
-      })),
-    });
-
-    return this.getExperienceImages(experienceId);
+    return this.displayImages(experienceId, `escapes/${experienceId}`, files);
   }
 
-  async deleteExperienceImage(experienceId: string, url: string) {
-    if (this.s3.isEnabled()) {
-      await this.s3
-        .deleteOne(url)
-        .catch((err) =>
-          this.logger.error(
-            `Failed to delete S3 object: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          ),
-        );
-    }
-    await this.prisma.experienceImage.deleteMany({
-      where: { experienceId, url },
-    });
-    return this.getExperienceImages(experienceId);
+  async deleteExperienceImage(_experienceId: string, url: string) {
+    await this.deletePhoto(url);
+    return [] as Array<{ id: string; url: string; sortOrder: number }>;
   }
 
-  async getTransportImages(transportId: string) {
-    return this.prisma.transportImage.findMany({
-      where: { transportId },
-      orderBy: { sortOrder: 'asc' },
-    });
+  async getTransportImages(_transportId: string) {
+    return [] as Array<{ id: string; url: string; sortOrder: number }>;
   }
 
   async addTransportImages(transportId: string, files: UploadFile[]) {
-    const urls = await this.uploadFiles(files, `transports/${transportId}`);
-    const lastSort =
-      (
-        await this.prisma.transportImage.findFirst({
-          where: { transportId },
-          orderBy: { sortOrder: 'desc' },
-          select: { sortOrder: true },
-        })
-      )?.sortOrder ?? -1;
-
-    await this.prisma.transportImage.createMany({
-      data: urls.map((url, i) => ({
-        transportId,
-        url,
-        sortOrder: lastSort + 1 + i,
-      })),
-    });
-
-    return this.getTransportImages(transportId);
+    return this.displayImages(transportId, `transports/${transportId}`, files);
   }
 
-  async deleteTransportImage(transportId: string, url: string) {
-    if (this.s3.isEnabled()) {
-      await this.s3
-        .deleteOne(url)
-        .catch((err) =>
-          this.logger.error(
-            `Failed to delete S3 object: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          ),
-        );
-    }
-    await this.prisma.transportImage.deleteMany({
-      where: { transportId, url },
-    });
-    return this.getTransportImages(transportId);
+  async deleteTransportImage(_transportId: string, url: string) {
+    await this.deletePhoto(url);
+    return [] as Array<{ id: string; url: string; sortOrder: number }>;
   }
 }

@@ -22,6 +22,7 @@ import {
 } from '../queues/queues.constants';
 import { BookPackageDto, CreatePackageDto, PackageInclusionInputDto, UpdatePackageDto } from './dto/packages.dto';
 import { BookingAvailabilityService } from '../bookings/booking-availability.service';
+import { pickRateRule, stayNights } from '../properties/pricing.util';
 
 const PACKAGE_BOOKING_LOCK_KEY = 94721531;
 const PAYMENT_HOLD_MS = 10 * 60 * 1000;
@@ -193,7 +194,7 @@ export class PackagesService {
         });
       }
     }
-    if (guest.role === 'HOST' && pkg.inclusions.some((item) => item.property.hostId === guest!.id)) {
+    if (guest.role === 'HOST' && pkg.inclusions.some((item: any) => item.property?.partner?.userId === guest!.id)) {
       throw new BadRequestException('A host cannot book their own property through a package.');
     }
 
@@ -228,15 +229,11 @@ export class PackagesService {
       for (let index = 0; index < orderedInclusions.length; index++) {
         const inclusion = orderedInclusions[index];
         const property = inclusion.property;
-        const currentProperty = await tx.property.findFirst({
-          where: {
-            id: property.id,
-            deletedAt: null,
-            status: { in: ['ACTIVE', 'BOOKED'] },
-          },
-          select: { id: true, hostId: true },
+        const currentListing = await tx.listing.findFirst({
+          where: { id: property.id, status: 'ACTIVE' },
+          select: { id: true, partner: { select: { userId: true } } },
         });
-        if (!currentProperty) throw new ConflictException(`The included property ${inclusion.title} is no longer bookable.`);
+        if (!currentListing) throw new ConflictException(`The included listing ${inclusion.title} is no longer bookable.`);
         const itemDate = this.addDays(dto.startDate, inclusion.dayOffset);
         const componentAmount = inclusion.hostPayoutPerGuest * dto.guests;
         const componentRef = `${packageRef}-${String(index + 1).padStart(2, '0')}`;
@@ -244,7 +241,7 @@ export class PackagesService {
           bookingRef: componentRef,
           property: { connect: { id: property.id } },
           guest: { connect: { id: guest!.id } },
-          host: { connect: { id: property.hostId } },
+          host: { connect: { id: currentListing.partner.userId } },
           type: inclusion.type as any,
           status: 'PENDING',
           paymentStatus: 'UNPAID',
@@ -263,60 +260,84 @@ export class PackagesService {
           const nights = inclusion.nights;
           const units = inclusion.units;
           if (!stay || !nights || nights < 1) throw new BadRequestException('Stay inclusions need a stay unit and number of nights.');
-          const activeStay = await tx.stay.findFirst({ where: { id: stay.id, isActive: true, deletedAt: null } });
+          const activeStay = await tx.stay.findUnique({
+            where: { id: stay.id },
+            include: { roomTypes: true },
+          });
           if (!activeStay) throw new ConflictException(`The included stay ${inclusion.title} is no longer active.`);
           if (inclusion.maxGuestsPerUnit && dto.guests > inclusion.maxGuestsPerUnit * units) {
             throw new ConflictException(`The included stay ${inclusion.title} cannot accommodate ${dto.guests} guests.`);
           }
+          const room = activeStay.roomTypes.find((candidate: any) =>
+            inclusion.maxGuestsPerUnit
+              ? dto.guests <= Math.min(inclusion.maxGuestsPerUnit, candidate.maxGuests) * units
+              : dto.guests <= candidate.maxGuests * units,
+          );
+          if (!room) throw new ConflictException(`The included stay ${inclusion.title} has no room for ${dto.guests} guests.`);
           const checkIn = new Date(`${itemDate}T14:00:00.000${LUSAKA_OFFSET}`);
           const checkOutDate = this.addDays(itemDate, nights);
           const checkOut = new Date(`${checkOutDate}T10:30:00.000${LUSAKA_OFFSET}`);
-          const block = await tx.stayDateBlock.findFirst({
-            where: {
-              stayId: stay.id,
-              status: 'ACTIVE',
-              startDate: { lte: new Date(`${checkOutDate}T00:00:00.000Z`) },
-              endDate: { gte: new Date(`${itemDate}T00:00:00.000Z`) },
-            },
-            select: { id: true },
-          });
-          if (block) throw new ConflictException(`The included stay ${inclusion.title} is blocked by its host.`);
-          const inventory = await this.availability.findStayInventory(tx, stay.id, checkIn, checkOut, units, now);
-          if (!inventory) throw new ConflictException(`The included stay ${inclusion.title} is not available for the selected dates.`);
-          data.stayBooking = { create: { stayId: stay.id, stayInventoryId: inventory.id, checkIn, checkOut, guests: dto.guests, units } };
+          const nightList = stayNights(itemDate, checkOutDate);
+          let firstInventoryId: string | null = null;
+          for (const night of nightList) {
+            const day = new Date(`${night}T00:00:00.000Z`);
+            const inv = await tx.stayInventory.findUnique({
+              where: { roomTypeId_date: { roomTypeId: room.id, date: day } },
+            });
+            if (!inv || inv.availableUnits < units) {
+              throw new ConflictException(`The included stay ${inclusion.title} is not available for the selected dates.`);
+            }
+            const held = await tx.stayInventory.updateMany({
+              where: { id: inv.id, availableUnits: { gte: units } },
+              data: { availableUnits: { decrement: units } },
+            });
+            if (held.count !== 1) {
+              throw new ConflictException(`The included stay ${inclusion.title} was just booked out.`);
+            }
+            if (!firstInventoryId) firstInventoryId = inv.id;
+          }
+          if (!firstInventoryId) throw new ConflictException(`The included stay ${inclusion.title} needs at least one night.`);
+          data.stayBooking = { create: { stayId: stay.id, stayInventoryId: firstInventoryId, checkIn, checkOut, guests: dto.guests, units } };
         } else if (inclusion.type === 'EXPERIENCE') {
           const exp = inclusion.experience;
           if (!exp || !inclusion.experienceSlot) throw new BadRequestException('Experience inclusions need an experience and a selected slot.');
-          const activeExperience = await tx.experience.findFirst({ where: { id: exp.id, isActive: true, deletedAt: null } });
-          const slot = await tx.experienceSlot.findFirst({
-            where: { id: inclusion.experienceSlot.id, experienceId: exp.id, isActive: true, deletedAt: null },
+          const slot = await tx.escapeSlot.findFirst({
+            where: { id: inclusion.experienceSlot.id, escapeId: exp.id },
           });
-          if (!activeExperience || !slot) throw new ConflictException(`The included experience ${inclusion.title} or its slot is no longer active.`);
+          if (!slot) throw new ConflictException(`The included escape ${inclusion.title} or its slot is no longer active.`);
           const dayStart = new Date(`${itemDate}T00:00:00.000Z`);
-          await this.availability.checkExperienceCapacity(
-            tx,
-            exp.id,
-            slot.id,
-            dayStart,
-            dto.guests,
-            now,
-            (startTime: string) =>
-              new Date(`${itemDate}T${startTime}:00.000${LUSAKA_OFFSET}`),
-          );
-          data.experienceBooking = { create: { experienceId: exp.id, experienceSlotId: slot.id, date: dayStart, guests: dto.guests, ratePerGuest: exp.rate } };
+          const escapeInv = await tx.escapeInventory.findUnique({
+            where: { slotId_date: { slotId: slot.id, date: dayStart } },
+          });
+          if (!escapeInv || escapeInv.availableSpots < dto.guests) {
+            throw new ConflictException(`The included escape ${inclusion.title} does not have enough spots.`);
+          }
+          const heldSpots = await tx.escapeInventory.updateMany({
+            where: { id: escapeInv.id, availableSpots: { gte: dto.guests } },
+            data: { availableSpots: { decrement: dto.guests } },
+          });
+          if (heldSpots.count !== 1) throw new ConflictException(`The included escape ${inclusion.title} was just booked out.`);
+          const escapeRule = pickRateRule((exp as any).rateTypes ?? [], dto.guests, escapeInv.id);
+          const escapeRate = escapeRule?.baseRate ?? escapeInv.rateOverride ?? 0;
+          data.experienceBooking = { create: { experienceId: exp.id, experienceSlotId: slot.id, date: dayStart, guests: dto.guests, ratePerGuest: escapeRate } };
         } else {
           const transport = inclusion.transport;
           if (!transport) throw new BadRequestException('Transport inclusions need a transport service.');
-          const activeTransport = await tx.transport.findFirst({ where: { id: transport.id, isActive: true, deletedAt: null } });
-          if (!activeTransport) throw new ConflictException(`The included transport ${inclusion.title} is no longer active.`);
-          const inventory = await this.availability.findTransportInventory(tx, transport.id, dto.guests);
-          if (!inventory) throw new ConflictException(`The included transport ${inclusion.title} does not have enough capacity.`);
+          const dayStart = new Date(`${itemDate}T00:00:00.000Z`);
+          const dayEnd = new Date(dayStart.getTime() + 86400000);
+          const inventory = await tx.transportInventory.findFirst({
+            where: { transportId: transport.id, departureDatetime: { gte: dayStart, lt: dayEnd } },
+            orderBy: { departureDatetime: 'asc' },
+          });
+          if (!inventory || inventory.availableSeats < dto.guests) {
+            throw new ConflictException(`The included transport ${inclusion.title} does not have enough capacity.`);
+          }
           const held = await tx.transportInventory.updateMany({
-            where: { id: inventory.id, available: { gte: dto.guests } },
-            data: { available: { decrement: dto.guests }, booked: { increment: dto.guests } },
+            where: { id: inventory.id, availableSeats: { gte: dto.guests } },
+            data: { availableSeats: { decrement: dto.guests } },
           });
           if (held.count !== 1) throw new ConflictException(`The included transport ${inclusion.title} was just booked out.`);
-          data.transportBooking = { create: { transportId: transport.id, transportInventoryId: inventory.id, date: new Date(`${itemDate}T00:00:00.000Z`), seats: dto.guests } };
+          data.transportBooking = { create: { transportId: transport.id, transportInventoryId: inventory.id, date: inventory.departureDatetime, seats: dto.guests } };
         }
 
         await tx.booking.create({ data });
@@ -391,10 +412,7 @@ export class PackagesService {
         if (child.transportBooking) {
           await tx.transportInventory.update({
             where: { id: child.transportBooking.transportInventoryId },
-            data: {
-              booked: { decrement: child.transportBooking.seats },
-              available: { increment: child.transportBooking.seats },
-            },
+            data: { availableSeats: { increment: child.transportBooking.seats } },
           });
         }
       }
@@ -422,10 +440,7 @@ export class PackagesService {
         if (booking.transportBooking) {
           await tx.transportInventory.update({
             where: { id: booking.transportBooking.transportInventoryId },
-            data: {
-              booked: { decrement: booking.transportBooking.seats },
-              available: { increment: booking.transportBooking.seats },
-            },
+            data: { availableSeats: { increment: booking.transportBooking.seats } },
           });
         }
       }
@@ -527,11 +542,12 @@ export class PackagesService {
     const normalized: Prisma.PackageInclusionCreateWithoutPackageInput[] = [];
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
-      const property = await this.prisma.property.findFirst({
-        where: { id: item.propertyId, deletedAt: null, status: 'ACTIVE' },
-        select: { id: true, type: true, hostId: true },
+      const property = await this.prisma.listing.findFirst({
+        where: { id: item.propertyId, status: 'ACTIVE' },
+        select: { id: true, type: true },
       });
-      if (!property || property.type !== item.type) throw new BadRequestException(`Property ${item.propertyId} is not an active ${item.type.toLowerCase()} property.`);
+      const expectedType = item.type === 'EXPERIENCE' ? 'ESCAPE' : item.type;
+      if (!property || property.type !== expectedType) throw new BadRequestException(`Listing ${item.propertyId} is not an active ${item.type.toLowerCase()} listing.`);
       const refs = [item.stayId, item.experienceId, item.transportId].filter(Boolean).length;
       if (refs !== 1 || (item.type === 'EXPERIENCE') !== Boolean(item.experienceSlotId)) {
         throw new BadRequestException(`Inclusion ${index + 1} must reference exactly one matching bookable unit${item.type === 'EXPERIENCE' ? ' and slot' : ''}.`);
@@ -547,18 +563,18 @@ export class PackagesService {
       };
       if (item.type === 'STAY') {
         if (!item.stayId || !item.nights || !item.maxGuestsPerUnit) throw new BadRequestException('Stay inclusions require stayId, nights, and maxGuestsPerUnit.');
-        const stay = await this.prisma.stay.findFirst({ where: { id: item.stayId, propertyId: item.propertyId, deletedAt: null, isActive: true }, select: { id: true } });
+        const stay = await this.prisma.stay.findFirst({ where: { id: item.stayId, listingId: item.propertyId }, select: { id: true } });
         if (!stay) throw new BadRequestException(`Stay unit ${item.stayId} is not active on the selected property.`);
         normalized.push({ ...shared, stay: { connect: { id: stay.id } }, nights: item.nights, units: item.units ?? 1, maxGuestsPerUnit: item.maxGuestsPerUnit });
       } else if (item.type === 'EXPERIENCE') {
         if (!item.experienceId || !item.experienceSlotId) throw new BadRequestException('Experience inclusions require an experience and slot.');
-        const exp = await this.prisma.experience.findFirst({ where: { id: item.experienceId, propertyId: item.propertyId, deletedAt: null, isActive: true }, select: { id: true } });
-        const slot = await this.prisma.experienceSlot.findFirst({ where: { id: item.experienceSlotId, experienceId: item.experienceId, deletedAt: null, isActive: true }, select: { id: true } });
+        const exp = await this.prisma.escape.findFirst({ where: { id: item.experienceId, listingId: item.propertyId }, select: { id: true } });
+        const slot = await this.prisma.escapeSlot.findFirst({ where: { id: item.experienceSlotId, escapeId: item.experienceId }, select: { id: true } });
         if (!exp || !slot) throw new BadRequestException('The selected experience or slot is not active on the selected property.');
         normalized.push({ ...shared, experience: { connect: { id: exp.id } }, experienceSlot: { connect: { id: slot.id } } });
       } else {
         if (!item.transportId) throw new BadRequestException('Transport inclusions require transportId.');
-        const transport = await this.prisma.transport.findFirst({ where: { id: item.transportId, propertyId: item.propertyId, deletedAt: null, isActive: true }, select: { id: true } });
+        const transport = await this.prisma.transport.findFirst({ where: { id: item.transportId, listingId: item.propertyId }, select: { id: true } });
         if (!transport) throw new BadRequestException(`Transport ${item.transportId} is not active on the selected property.`);
         normalized.push({ ...shared, transport: { connect: { id: transport.id } } });
       }
@@ -573,11 +589,15 @@ export class PackagesService {
 
   private inclusionDetails() {
     return {
-      property: { include: { images: { orderBy: { sortOrder: 'asc' as const }, take: 1 }, host: { select: { id: true, name: true } } } },
-      stay: { include: { inventory: { where: { isActive: true, deletedAt: null } } } },
-      experience: true,
+      property: {
+        include: {
+          partner: { include: { user: { select: { id: true, name: true } } } },
+        },
+      },
+      stay: true,
+      experience: { include: { rateTypes: true } },
       experienceSlot: true,
-      transport: { include: { inventory: { where: { isActive: true, deletedAt: null } } } },
+      transport: { include: { transportType: true, vehicleType: true, rateTypes: true } },
     };
   }
 
@@ -605,22 +625,22 @@ export class PackagesService {
           units: inclusion.type === 'STAY' ? inclusion.units : undefined,
           property: {
             id: property.id,
-            name: property.name,
-            description: property.description,
-            location: property.location,
+            name: property.title,
+            description: '',
+            location: property.city,
             type: property.type.toLowerCase(),
-            coverImage: property.images?.[0]?.url || null,
+            coverImage: null,
           },
           unit: selectedUnit
             ? {
                 id: selectedUnit.id,
-                name: selectedUnit.name,
-                description: selectedUnit.description || selectedUnit.overview || null,
+                name: inclusion.title,
+                description: null,
                 ...(inclusion.experienceSlot
                   ? {
                       slot: {
                         id: inclusion.experienceSlot.id,
-                        label: inclusion.experienceSlot.label,
+                        label: `${inclusion.experienceSlot.startTime} - ${inclusion.experienceSlot.endTime}`,
                         startTime: inclusion.experienceSlot.startTime,
                         endTime: inclusion.experienceSlot.endTime,
                       },
@@ -668,7 +688,7 @@ export class PackagesService {
         bookingRef: item.bookingRef,
         type: item.type.toLowerCase(),
         status: item.status,
-        property: { id: item.property.id, name: item.property.name },
+        property: { id: item.property.id, name: item.property.title },
         checkIn: item.stayBooking?.checkIn || null,
         checkOut: item.stayBooking?.checkOut || null,
         date: item.experienceBooking?.date || item.transportBooking?.date || null,
