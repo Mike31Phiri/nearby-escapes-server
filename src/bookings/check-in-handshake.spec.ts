@@ -1,16 +1,9 @@
-jest.mock('@nestjs/bullmq', () => ({
-  InjectQueue: () => () => undefined,
-}));
-
 import { BookingsService } from './bookings.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { BOOKING_CHECKED_IN_NOTIFICATION_JOB } from '../queues/queues.constants';
 
 describe('BookingsService - Check-In', () => {
   let service: BookingsService;
   let prisma: any;
-  let notificationQueue: any;
-  let receiptQueue: any;
 
   beforeEach(() => {
     prisma = {
@@ -49,13 +42,7 @@ describe('BookingsService - Check-In', () => {
         stayInventory: { updateMany: jest.fn() },
       }),
     );
-    notificationQueue = { add: jest.fn().mockResolvedValue(undefined) };
-    receiptQueue = { add: jest.fn().mockResolvedValue(undefined) };
-    service = new BookingsService(
-      prisma as PrismaService,
-      notificationQueue as any,
-      receiptQueue as any,
-    );
+    service = new BookingsService(prisma as PrismaService);
   });
 
   const mockBooking = {
@@ -96,10 +83,5 @@ describe('BookingsService - Check-In', () => {
       where: { id: 'b_123' },
       data: { status: 'CHECKED_IN' },
     });
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      BOOKING_CHECKED_IN_NOTIFICATION_JOB,
-      { bookingId: 'b_123' },
-      expect.objectContaining({ jobId: 'booking-checked-in-b_123' }),
-    );
   });
 });

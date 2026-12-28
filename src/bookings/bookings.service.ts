@@ -6,24 +6,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
-import {
-  BOOKING_CANCELLED_NOTIFICATION_JOB,
-  BOOKING_EVENTS_QUEUE,
-  BOOKING_CHECKED_IN_NOTIFICATION_JOB,
-  BOOKING_CHECKED_OUT_NOTIFICATION_JOB,
-  BOOKING_CONFIRMED_NOTIFICATION_JOB,
-  BOOKING_CREATED_NOTIFICATION_JOB,
-  BOOKING_HOLD_EXPIRED_JOB,
-  BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
-  BOOKING_STATUS_UPDATED_NOTIFICATION_JOB,
-  NOTIFICATION_EVENTS_QUEUE,
-  RECEIPT_EVENTS_QUEUE,
-  RECEIPT_GENERATION_JOB,
-} from '../queues/queues.constants';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import {
   GuestBookingsGroupedDto,
@@ -58,75 +41,9 @@ const BOOKING_RESPONSE_INCLUDE = {
 
 @Injectable()
 export class BookingsService {
-  constructor(
-    private prisma: PrismaService,
-    @InjectQueue(BOOKING_EVENTS_QUEUE)
-    private readonly bookingQueue: Queue,
-    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
-    private readonly notificationQueue: Queue,
-    @InjectQueue(RECEIPT_EVENTS_QUEUE)
-    private readonly receiptQueue: Queue,
-  ) {}
+  constructor(private prisma: PrismaService) {}
 
   private readonly logger = new Logger(BookingsService.name);
-
-  private async enqueueNotification(
-    jobName: string,
-    data: Record<string, unknown>,
-    jobId: string,
-  ) {
-    try {
-      await this.notificationQueue.add(jobName, data, { jobId });
-    } catch (err: any) {
-      this.logger.warn(`Could not queue ${jobName} (${jobId}): ${err.message}`);
-    }
-  }
-
-  private async enqueueReceipt(bookingId: string) {
-    try {
-      await this.receiptQueue.add(
-        RECEIPT_GENERATION_JOB,
-        { bookingId },
-        { jobId: `receipt-${bookingId}` },
-      );
-    } catch (err: any) {
-      this.logger.warn(
-        `Could not queue receipt for booking ${bookingId}: ${err.message}`,
-      );
-    }
-  }
-
-  /** Adds the delayed 10-minute hold job. The timer lives in Redis. */
-  private async enqueueHoldExpiry(bookingId: string, expiresAt: Date) {
-    const delay = Math.max(0, expiresAt.getTime() - Date.now());
-    try {
-      await this.bookingQueue.add(
-        BOOKING_HOLD_EXPIRED_JOB,
-        { bookingId },
-        {
-          jobId: `booking-hold-expiry-${bookingId}`,
-          delay,
-          removeOnComplete: true,
-          removeOnFail: 50,
-        },
-      );
-    } catch (err: any) {
-      this.logger.warn(
-        `Could not queue hold expiry for booking ${bookingId}: ${err.message}`,
-      );
-    }
-  }
-
-  /** Removes the delayed hold job after the booking is paid or closed. */
-  private async cancelHoldExpiry(bookingId: string) {
-    try {
-      await this.bookingQueue.remove(`booking-hold-expiry-${bookingId}`);
-    } catch (err: any) {
-      this.logger.warn(
-        `Could not remove hold expiry for booking ${bookingId}: ${err.message}`,
-      );
-    }
-  }
 
   private dateInTimeZone(date: Date, timeZone = 'Africa/Lusaka'): string {
     const parts = Object.fromEntries(
@@ -644,18 +561,6 @@ export class BookingsService {
         throw err;
       });
 
-    if (!isSimulated && booking.expiresAt) {
-      await this.enqueueHoldExpiry(booking.id, booking.expiresAt);
-    }
-
-    await this.enqueueNotification(
-      isSimulated
-        ? BOOKING_CONFIRMED_NOTIFICATION_JOB
-        : BOOKING_CREATED_NOTIFICATION_JOB,
-      { bookingId: booking.id },
-      `${isSimulated ? 'booking-confirmed' : 'booking-created'}-notification-${booking.id}`,
-    );
-
     const formatted = formatBooking(booking);
     return {
       success: true,
@@ -775,8 +680,6 @@ export class BookingsService {
 
       await this.restoreInventoryForBooking(tx, booking);
     });
-
-    await this.cancelHoldExpiry(id);
 
     return { success: true, message: 'Hold released successfully' };
   }
@@ -1085,17 +988,9 @@ export class BookingsService {
       return upd;
     });
 
-    await this.cancelHoldExpiry(booking.id);
-
     // The log records who cancelled, the reason, and the money.
     this.logger.log(
       `Booking ${booking.bookingRef} cancelled by ${cancelledBy} (userId=${userId}). Reason: ${trimmedReason || 'none'}. Refund: ${refundAmountNgwee} Ngwee. Penalty: ${penaltyFeeNgwee} Ngwee.`,
-    );
-
-    await this.enqueueNotification(
-      BOOKING_CANCELLED_NOTIFICATION_JOB,
-      { bookingId: booking.id, cancelledBy },
-      `booking-cancelled-notification-${booking.id}`,
     );
 
     return {
@@ -1145,12 +1040,6 @@ export class BookingsService {
         payout: true,
       },
     });
-
-    await this.enqueueNotification(
-      BOOKING_STATUS_UPDATED_NOTIFICATION_JOB,
-      { bookingId: booking.id, status },
-      `booking-status-updated-${booking.id}-${status}`,
-    );
 
     return formatBooking(updated);
   }
@@ -1220,12 +1109,6 @@ export class BookingsService {
         data: { status: 'CHECKED_IN' },
       });
     });
-
-    await this.enqueueNotification(
-      BOOKING_CHECKED_IN_NOTIFICATION_JOB,
-      { bookingId: booking.id },
-      `booking-checked-in-${booking.id}`,
-    );
 
     return {
       message: 'Check-in completed successfully.',
@@ -1303,13 +1186,6 @@ export class BookingsService {
       return upd;
     });
 
-    await this.enqueueNotification(
-      BOOKING_CHECKED_OUT_NOTIFICATION_JOB,
-      { bookingId: booking.id },
-      `booking-checked-out-${booking.id}`,
-    );
-    await this.enqueueReceipt(updated.id);
-
     return {
       message:
         'Check-out completed successfully. Inventory has been reopened and is immediately available.',
@@ -1372,8 +1248,7 @@ export class BookingsService {
   }
 
   /**
-   * Ends one 10-minute hold. The delayed Redis job calls this, and the cron
-   * calls it as a safety net.
+   * Ends one 10-minute hold.
    *
    * The conditional update is the atomic claim: only one caller can move a
    * PENDING, UNPAID booking to FAILED. A payment confirmation that wins first
@@ -1405,61 +1280,6 @@ export class BookingsService {
       await this.restoreInventoryForBooking(tx, booking);
       return true;
     });
-    if (expired) {
-      await this.enqueueNotification(
-        BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
-        { bookingId },
-        `hold-expired-notification-${bookingId}`,
-      );
-    }
     return expired;
-  }
-
-  // ─── Scheduled Job: Auto-Expire PENDING Holds ──────────────────────────────────
-
-  /**
-   * Runs every minute as a safety net for a lost Redis job. It finds PENDING
-   * UNPAID bookings past their window and calls expireHold for each one.
-   */
-  @Cron('*/60 * * * * *', {
-    name: 'expire-pending-holds',
-  })
-  async handleExpiredHolds() {
-    const overdue = await this.prisma.booking.findMany({
-      where: {
-        status: 'PENDING',
-        paymentStatus: 'UNPAID',
-        expiresAt: { lt: new Date() },
-      },
-      select: { id: true, bookingRef: true },
-      take: 100,
-    });
-
-    if (overdue.length === 0) {
-      return;
-    }
-
-    this.logger.log(`Found ${overdue.length} expired hold(s). Processing...`);
-
-    const processed: string[] = [];
-    const errored: string[] = [];
-
-    for (const booking of overdue) {
-      try {
-        if (await this.expireHold(booking.id)) {
-          processed.push(booking.bookingRef);
-        }
-      } catch (err: any) {
-        this.logger.error(
-          `Failed to expire hold for booking ${booking.bookingRef}: ${err.message}`,
-          err.stack,
-        );
-        errored.push(booking.bookingRef);
-      }
-    }
-
-    this.logger.log(
-      `Expired ${processed.length} hold(s). Failures: ${errored.length}.`,
-    );
   }
 }

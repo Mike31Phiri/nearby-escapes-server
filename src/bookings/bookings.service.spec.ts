@@ -1,16 +1,9 @@
-jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
-
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
 import { BookingsService } from './bookings.service';
-import {
-  BOOKING_CREATED_NOTIFICATION_JOB,
-  BOOKING_HOLD_EXPIRED_JOB,
-  BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
-} from '../queues/queues.constants';
 
 const partner = {
   userId: 'h1',
@@ -56,9 +49,6 @@ const baseBooking = (over: Record<string, any> = {}) => ({
 
 describe('BookingsService', () => {
   let prisma: any;
-  let bookingQueue: any;
-  let notificationQueue: any;
-  let receiptQueue: any;
   let service: BookingsService;
 
   beforeEach(() => {
@@ -88,15 +78,7 @@ describe('BookingsService', () => {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 'inv1' }]),
       $transaction: jest.fn(async (fn: any) => fn(prisma)),
     };
-    bookingQueue = { add: jest.fn().mockResolvedValue(undefined), remove: jest.fn().mockResolvedValue(undefined) };
-    notificationQueue = { add: jest.fn().mockResolvedValue(undefined) };
-    receiptQueue = { add: jest.fn().mockResolvedValue(undefined) };
-    service = new BookingsService(
-      prisma,
-      bookingQueue as any,
-      notificationQueue as any,
-      receiptQueue as any,
-    );
+    service = new BookingsService(prisma);
   });
 
   it('requires a listing identifier when creating a booking', async () => {
@@ -159,16 +141,6 @@ describe('BookingsService', () => {
       expect.objectContaining({
         data: expect.objectContaining({ stayId: 's1', stayInventoryId: 'inv1', units: 1 }),
       }),
-    );
-    expect(bookingQueue.add).toHaveBeenCalledWith(
-      BOOKING_HOLD_EXPIRED_JOB,
-      { bookingId: 'b1' },
-      expect.objectContaining({ jobId: 'booking-hold-expiry-b1' }),
-    );
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      BOOKING_CREATED_NOTIFICATION_JOB,
-      { bookingId: 'b1' },
-      expect.objectContaining({ jobId: 'booking-created-notification-b1' }),
     );
   });
 
@@ -358,11 +330,6 @@ describe('BookingsService', () => {
       where: { escapeId: 'e1', slotId: 'sl1', date },
       data: { availableSpots: { increment: 2 } },
     });
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      BOOKING_HOLD_EXPIRED_NOTIFICATION_JOB,
-      { bookingId: 'b1' },
-      expect.objectContaining({ jobId: 'hold-expired-notification-b1' }),
-    );
 
     prisma.booking.updateMany.mockResolvedValue({ count: 0 });
     await expect(service.expireHold('b1')).resolves.toBe(false);
