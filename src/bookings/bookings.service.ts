@@ -170,21 +170,25 @@ export class BookingsService {
 
     const hostUserId = listing.partner.userId;
 
-    // A host may create the same booking on behalf of a guest. Their own
-    // account must not be recorded as the guest for their listing.
-    const bookingActor = userId
-      ? await this.prisma.user.findUnique({ where: { id: userId } })
-      : null;
-    const isHostBookingForGuest =
-      bookingActor?.role === 'HOST' && bookingActor.id === hostUserId;
-    if (isHostBookingForGuest && !dto.customerEmail?.trim()) {
-      throw new BadRequestException(
-        'customerEmail is required when a host creates a booking for a guest',
-      );
+    // The guest creates the booking. The admin rebooking flow passes the
+    // guest id. A host cannot create a booking for a guest, and an admin
+    // cannot create a booking from the normal flow.
+    if (userId && !options?.guestId) {
+      const bookingActor = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { role: true },
+      });
+      if (
+        bookingActor?.role === 'ADMIN' ||
+        bookingActor?.role === 'SUPER_ADMIN'
+      ) {
+        throw new ForbiddenException(
+          'Admins do not create bookings. Use the late payment rebooking flow.',
+        );
+      }
     }
 
-    let guestUserId =
-      options?.guestId ?? (isHostBookingForGuest ? undefined : userId);
+    let guestUserId = options?.guestId ?? userId;
     let guestUser = guestUserId
       ? await this.prisma.user.findUnique({ where: { id: guestUserId } })
       : null;
