@@ -13,13 +13,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   PACKAGE_EVENTS_QUEUE,
   NOTIFICATION_EVENTS_QUEUE,
-  RECEIPT_EVENTS_QUEUE,
-  PACKAGE_CONFIRMED_NOTIFICATION_JOB,
   PACKAGE_HOLD_EXPIRED_JOB,
   PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
-  PACKAGE_PAYMENT_LATE_JOB,
-  PACKAGE_RECEIPT_GENERATION_JOB,
 } from '../queues/queues.constants';
+import {
+  OutboxService,
+  PACKAGE_PAID_EVENT,
+  PACKAGE_PAYMENT_LATE_EVENT,
+} from '../outbox/outbox.service';
 import { BookPackageDto, CreatePackageDto, PackageInclusionInputDto, UpdatePackageDto } from './dto/packages.dto';
 import { BookingsService } from '../bookings/bookings.service';
 import { pickRateRule, stayNights } from '../listings/pricing.util';
@@ -38,8 +39,7 @@ export class PackagesService {
     @InjectQueue(PACKAGE_EVENTS_QUEUE) private readonly packageQueue: Queue,
     @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
     private readonly notificationQueue: Queue,
-    @InjectQueue(RECEIPT_EVENTS_QUEUE)
-    private readonly receiptQueue: Queue,
+    private readonly outbox: OutboxService,
     private readonly availability: BookingsService,
   ) {}
 
@@ -521,68 +521,61 @@ export class PackagesService {
 
   /**
    * Confirms one paid package booking and its component bookings. The payment
-   * worker adds the job after it writes the payment row. This worker writes the
-   * package booking row, then adds one notification job and one receipt job.
+   * callback calls this inside its own transaction, so the package payment,
+   * the package booking, its child bookings and the outbox row all commit
+   * together. The outbox publisher then adds the notification and receipt
+   * jobs.
    */
-  async confirmPaid(packageBookingId: string, paidAt: Date): Promise<void> {
-    const booking = await this.prisma.packageBooking.findUnique({
-      where: { id: packageBookingId },
-      select: {
-        bookingRef: true,
-        guestId: true,
-        status: true,
-        paymentStatus: true,
-      },
-    });
-    if (!booking) return;
+  async confirmPaid(
+    packageBookingId: string,
+    paidAt: Date,
+    outerTx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const run = async (tx: Prisma.TransactionClient) => {
+      const booking = await tx.packageBooking.findUnique({
+        where: { id: packageBookingId },
+        select: {
+          bookingRef: true,
+          status: true,
+          paymentStatus: true,
+        },
+      });
+      if (!booking) return;
 
-    const confirmed = await this.prisma.$transaction(async (tx) => {
       const transition = await tx.packageBooking.updateMany({
         where: { id: packageBookingId, status: 'PENDING', expiresAt: { gt: paidAt } },
         data: { status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null },
       });
-      if (transition.count !== 1) return false;
-      const expectedItems = await tx.booking.count({ where: { packageBookingId } });
-      const confirmedItems = await tx.booking.updateMany({
-        where: { packageBookingId, status: 'PENDING', expiresAt: { gt: paidAt } },
-        data: { status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null },
-      });
-      if (confirmedItems.count !== expectedItems) {
-        throw new ConflictException('Not all package inclusions could be confirmed atomically.');
-      }
-      return true;
-    });
 
-    if (confirmed) {
-      await this.notificationQueue.add(
-        PACKAGE_CONFIRMED_NOTIFICATION_JOB,
-        {
+      if (transition.count === 1) {
+        const expectedItems = await tx.booking.count({ where: { packageBookingId } });
+        const confirmedItems = await tx.booking.updateMany({
+          where: { packageBookingId, status: 'PENDING', expiresAt: { gt: paidAt } },
+          data: { status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null },
+        });
+        if (confirmedItems.count !== expectedItems) {
+          throw new ConflictException('Not all package inclusions could be confirmed atomically.');
+        }
+        await this.outbox.record(tx, PACKAGE_PAID_EVENT, packageBookingId, {
           packageBookingId,
-          bookingRef: booking.bookingRef,
-          guestId: booking.guestId,
-        },
-        { jobId: `package-confirmed-notification-${packageBookingId}` },
-      );
-      await this.receiptQueue.add(
-        PACKAGE_RECEIPT_GENERATION_JOB,
-        { packageBookingId, bookingRef: booking.bookingRef },
-        { jobId: `package-receipt-${packageBookingId}` },
-      );
-      return;
-    }
+        });
+        return;
+      }
 
-    if (booking.status === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
-      return;
-    }
+      if (booking.status === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
+        return;
+      }
 
-    this.logger.error(
-      `Payment for package booking ${booking.bookingRef} arrived after the hold closed; it needs refund or reconciliation.`,
-    );
-    await this.notificationQueue.add(
-      PACKAGE_PAYMENT_LATE_JOB,
-      { packageBookingId },
-      { jobId: `package-late-payment-${packageBookingId}` },
-    );
+      this.logger.error(
+        `Payment for package booking ${booking.bookingRef} arrived after the hold closed; it needs refund or reconciliation.`,
+      );
+      await this.outbox.record(tx, PACKAGE_PAYMENT_LATE_EVENT, packageBookingId, {
+        packageBookingId,
+      });
+    };
+
+    if (outerTx) return run(outerTx);
+    await this.prisma.$transaction(run);
   }
 
   private async validateInclusions(items: PackageInclusionInputDto[]) {

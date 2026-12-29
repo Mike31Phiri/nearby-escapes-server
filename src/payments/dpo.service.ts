@@ -11,21 +11,14 @@ import { CreateTokenDto } from './dto/create-token.dto';
 import { PaymentStatus, Prisma } from '@prisma/client';
 import axios from 'axios';
 import type { User } from '@prisma/client';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
-import {
-  NOTIFICATION_EVENTS_QUEUE,
-  PACKAGE_CONFIRM_PAID_JOB,
-  PACKAGE_EVENTS_QUEUE,
-  PACKAGE_PAYMENT_FAILED_JOB,
-  PAYMENT_CALLBACK_JOB,
-  PAYMENT_EVENTS_QUEUE,
-  PAYMENT_FAILED_JOB,
-  PAYMENT_LATE_JOB,
-} from '../queues/queues.constants';
 import { BookingExpirationService } from '../bookings/services/booking-expiration.service';
 import { PackagesService } from '../packages/packages.service';
-import { BOOKING_PAID_EVENT } from '../outbox/outbox.service';
+import {
+  BOOKING_PAID_EVENT,
+  PACKAGE_PAYMENT_FAILED_EVENT,
+  PAYMENT_FAILED_EVENT,
+  PAYMENT_LATE_EVENT,
+} from '../outbox/outbox.service';
 
 @Injectable()
 export class DpoService {
@@ -39,10 +32,6 @@ export class DpoService {
     private prisma: PrismaService,
     private bookings: BookingExpirationService,
     private packages: PackagesService,
-    @InjectQueue(PAYMENT_EVENTS_QUEUE) private paymentQueue: Queue,
-    @InjectQueue(PACKAGE_EVENTS_QUEUE) private packageQueue: Queue,
-    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
-    private notificationQueue: Queue,
   ) {
     this.dpoApiUrl = 'https://secure.directpay.online/directtrade/TPG';
     this.companyToken = config.get<string>('DPO_COMPANY_TOKEN') || '';
@@ -268,15 +257,7 @@ export class DpoService {
     const { transToken, status } = payload || {};
     if (!transToken) throw new BadRequestException('Invalid webhook payload');
 
-    await this.paymentQueue.add(
-      PAYMENT_CALLBACK_JOB,
-      { ...payload, transToken, status },
-      {
-        jobId: `payment-callback-${transToken}-${status || 'unknown'}`,
-        attempts: 8,
-        backoff: { type: 'exponential', delay: 1000 },
-      },
-    );
+    await this.processCallback({ ...payload, transToken, status });
   }
 
   async processCallback(payload: any): Promise<void> {
@@ -323,6 +304,15 @@ export class DpoService {
             paidAt: null,
           },
         });
+        if (currentPayment.bookingId) {
+          await tx.outboxEvent.create({
+            data: {
+              eventType: PAYMENT_FAILED_EVENT,
+              aggregateId: currentPayment.bookingId,
+              payload: { bookingId: currentPayment.bookingId },
+            },
+          });
+        }
         return 'FAILED' as const;
       }
 
@@ -381,23 +371,19 @@ export class DpoService {
           reconciliationStatus: 'LATE_UNMATCHED',
         },
       });
+      await tx.outboxEvent.create({
+        data: {
+          eventType: PAYMENT_LATE_EVENT,
+          aggregateId: currentPayment.bookingId,
+          payload: { bookingId: currentPayment.bookingId },
+        },
+      });
       return 'LATE' as const;
     });
 
     if (outcome === 'LATE') {
-      await this.notificationQueue.add(
-        PAYMENT_LATE_JOB,
-        { bookingId: payment.bookingId },
-        { jobId: `late-payment-${payment.bookingId}` },
-      );
       this.logger.warn(
         `Payment ${payment.id} arrived after its booking hold closed; it waits for admin review.`,
-      );
-    } else if (outcome === 'FAILED' && payment.bookingId) {
-      await this.notificationQueue.add(
-        PAYMENT_FAILED_JOB,
-        { bookingId: payment.bookingId },
-        { jobId: `failed-notification-${payment.bookingId}` },
       );
     }
 
@@ -405,14 +391,17 @@ export class DpoService {
   }
 
   private async processPackageCallback(packagePayment: any, payload: any) {
-    const { transToken, status } = payload;
+    const { status } = payload;
     const isSuccessful = status === 'SUCCESSFUL' || status === '000';
     const now = new Date();
-    const recorded = await this.prisma.$transaction(async (tx) => {
+
+    // One transaction for the package payment, the package booking, its child
+    // bookings and the outbox row. Either all are written or none of them.
+    await this.prisma.$transaction(async (tx) => {
       const currentPayment = await tx.packagePayment.findUniqueOrThrow({
         where: { id: packagePayment.id },
       });
-      if (currentPayment.status === 'PAID') return false;
+      if (currentPayment.status === 'PAID') return;
       await tx.packagePayment.update({
         where: { id: packagePayment.id },
         data: {
@@ -423,28 +412,24 @@ export class DpoService {
           paidAt: isSuccessful ? now : null,
         },
       });
-      return true;
-    });
 
-    if (isSuccessful) {
-      await this.packageQueue.add(
-        PACKAGE_CONFIRM_PAID_JOB,
-        {
-          packageBookingId: packagePayment.packageBookingId,
-          paidAt: now.toISOString(),
-          transToken,
+      if (isSuccessful) {
+        await this.packages.confirmPaid(
+          packagePayment.packageBookingId,
+          now,
+          tx,
+        );
+        return;
+      }
+
+      await tx.outboxEvent.create({
+        data: {
+          eventType: PACKAGE_PAYMENT_FAILED_EVENT,
+          aggregateId: packagePayment.packageBookingId,
+          payload: { packageBookingId: packagePayment.packageBookingId },
         },
-        { jobId: `package-confirm-paid-${packagePayment.packageBookingId}` },
-      );
-    } else if (recorded) {
-      await this.notificationQueue.add(
-        PACKAGE_PAYMENT_FAILED_JOB,
-        { packageBookingId: packagePayment.packageBookingId },
-        {
-          jobId: `package-failed-notification-${packagePayment.packageBookingId}`,
-        },
-      );
-    }
+      });
+    });
   }
 
 }

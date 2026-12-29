@@ -1,11 +1,12 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { PackagesService } from './packages.service';
 import {
-  PACKAGE_CONFIRMED_NOTIFICATION_JOB,
   PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
-  PACKAGE_PAYMENT_LATE_JOB,
-  PACKAGE_RECEIPT_GENERATION_JOB,
 } from '../queues/queues.constants';
+import {
+  PACKAGE_PAID_EVENT,
+  PACKAGE_PAYMENT_LATE_EVENT,
+} from '../outbox/outbox.service';
 
 jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
 jest.mock('../notifications/notifications.service', () => ({ NotificationsService: class {} }));
@@ -14,7 +15,7 @@ describe('PackagesService', () => {
   let prisma: any;
   let bookingQueue: any;
   let notificationQueue: any;
-  let receiptQueue: any;
+  let outbox: any;
   let service: PackagesService;
   const pkg = { id: 'p1', slug: 'trip', title: 'Trip', description: '', overview: '', imageUrl: null, pricePerGuest: 1000, currency: 'ZMW', status: 'DRAFT', publishedAt: null, inclusions: [], deletedAt: null };
   beforeEach(() => {
@@ -24,13 +25,14 @@ describe('PackagesService', () => {
       user: { findUnique: jest.fn(), create: jest.fn() },
       listing: { findUnique: jest.fn().mockResolvedValue({ id: 'p1' }), findFirst: jest.fn().mockResolvedValue({ id: 'p1', type: 'TRANSPORT' }) },
       transport: { findFirst: jest.fn().mockResolvedValue({ id: 't1' }) },
+      outboxEvent: { create: jest.fn().mockResolvedValue({}) },
       $transaction: jest.fn((fn: any) => fn(prisma)),
     };
     bookingQueue = { add: jest.fn() };
     notificationQueue = { add: jest.fn().mockResolvedValue(undefined) };
-    receiptQueue = { add: jest.fn().mockResolvedValue(undefined) };
+    outbox = { record: jest.fn().mockResolvedValue({}) };
     const availability = { lockPackageInventory: jest.fn() };
-    service = new PackagesService(prisma, bookingQueue, notificationQueue, receiptQueue, availability as any);
+    service = new PackagesService(prisma, bookingQueue, notificationQueue, outbox, availability as any);
   });
 
   it('lists published packages and maps their public fields', async () => {
@@ -114,7 +116,7 @@ describe('PackagesService', () => {
     await service.expireOverdueHolds();
   });
 
-  it('confirms a paid package booking and queues one notification and one receipt', async () => {
+  it('confirms a paid package booking and records one outbox event', async () => {
     prisma.packageBooking.updateMany.mockResolvedValue({ count: 1 });
     prisma.booking = {
       count: jest.fn().mockResolvedValue(2),
@@ -125,31 +127,29 @@ describe('PackagesService', () => {
     });
     await service.confirmPaid('pb1', new Date());
     expect(prisma.booking.updateMany).toHaveBeenCalled();
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      PACKAGE_CONFIRMED_NOTIFICATION_JOB,
-      { packageBookingId: 'pb1', bookingRef: 'NEP-2026-000001', guestId: 'g1' },
-      expect.objectContaining({ jobId: 'package-confirmed-notification-pb1' }),
+    expect(outbox.record).toHaveBeenCalledWith(
+      prisma,
+      PACKAGE_PAID_EVENT,
+      'pb1',
+      { packageBookingId: 'pb1' },
     );
-    expect(receiptQueue.add).toHaveBeenCalledWith(
-      PACKAGE_RECEIPT_GENERATION_JOB,
-      { packageBookingId: 'pb1', bookingRef: 'NEP-2026-000001' },
-      expect.objectContaining({ jobId: 'package-receipt-pb1' }),
-    );
+    expect(notificationQueue.add).not.toHaveBeenCalled();
+    expect(prisma.outboxEvent.create).not.toHaveBeenCalled();
   });
 
-  it('queues a late payment notice when the package hold already closed', async () => {
+  it('records a late payment event when the package hold already closed', async () => {
     prisma.packageBooking.updateMany.mockResolvedValue({ count: 0 });
     prisma.packageBooking.findUnique.mockResolvedValue({
       bookingRef: 'NEP-2026-000002', guestId: 'g1', status: 'CANCELLED', paymentStatus: 'UNPAID',
     });
-    receiptQueue.add.mockClear();
     await service.confirmPaid('pb2', new Date());
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      PACKAGE_PAYMENT_LATE_JOB,
+    expect(outbox.record).toHaveBeenCalledWith(
+      prisma,
+      PACKAGE_PAYMENT_LATE_EVENT,
+      'pb2',
       { packageBookingId: 'pb2' },
-      expect.objectContaining({ jobId: 'package-late-payment-pb2' }),
     );
-    expect(receiptQueue.add).not.toHaveBeenCalled();
+    expect(notificationQueue.add).not.toHaveBeenCalled();
   });
 
   it('formats public package data and deterministic calendar increments', () => {

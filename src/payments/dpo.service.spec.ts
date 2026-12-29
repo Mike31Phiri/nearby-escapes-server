@@ -1,8 +1,11 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import axios from 'axios';
 import { DpoService } from './dpo.service';
-import { BOOKING_PAID_EVENT } from '../outbox/outbox.service';
-import { PAYMENT_LATE_JOB } from '../queues/queues.constants';
+import {
+  BOOKING_PAID_EVENT,
+  PAYMENT_FAILED_EVENT,
+  PAYMENT_LATE_EVENT,
+} from '../outbox/outbox.service';
 
 jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
 jest.mock('../notifications/notifications.service', () => ({ NotificationsService: class {} }));
@@ -12,9 +15,7 @@ jest.mock('axios', () => ({ __esModule: true, default: { post: jest.fn() } }));
 
 describe('DpoService', () => {
   let prisma: any;
-  let queue: any;
-  let packageQueue: any;
-  let notificationQueue: any;
+  let packages: any;
   let service: DpoService;
   let tx: any;
   const user = { id: 'u1', email: 'u@example.com', role: 'CUSTOMER' } as any;
@@ -32,17 +33,12 @@ describe('DpoService', () => {
       packagePayment: { findFirst: jest.fn() },
       $transaction: jest.fn(async (fn: any) => fn(tx)),
     };
-    queue = { add: jest.fn().mockResolvedValue({}) };
-    packageQueue = { add: jest.fn().mockResolvedValue({}) };
-    notificationQueue = { add: jest.fn().mockResolvedValue({}) };
+    packages = { expireHold: jest.fn(), confirmPaid: jest.fn() };
     service = new DpoService(
       { get: jest.fn().mockReturnValue('') } as any,
       prisma,
       { expireHold: jest.fn() } as any,
-      { expireHold: jest.fn() } as any,
-      queue,
-      packageQueue,
-      notificationQueue,
+      packages,
     );
     jest.clearAllMocks();
   });
@@ -60,10 +56,12 @@ describe('DpoService', () => {
     await expect(service.verifyPayment('t1', user)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('queues a valid callback and rejects a missing transaction token', async () => {
+  it('processes a valid callback directly and rejects a missing transaction token', async () => {
     await expect(service.handleCallback({})).rejects.toBeInstanceOf(BadRequestException);
+    prisma.payment.findFirst.mockResolvedValue(null);
+    prisma.packagePayment.findFirst.mockResolvedValue(null);
     await expect(service.handleCallback({ transToken: 't1', status: 'SUCCESSFUL' })).resolves.toBeUndefined();
-    expect(queue.add).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ transToken: 't1' }), expect.objectContaining({ jobId: expect.stringContaining('t1'), attempts: 8 }));
+    expect(prisma.payment.findFirst).toHaveBeenCalledWith({ where: { providerRef: 't1' } });
   });
 
   it('ignores callbacks for unknown transactions and rejects malformed payloads', async () => {
@@ -85,14 +83,28 @@ describe('DpoService', () => {
       where: expect.objectContaining({ id: 'b1', status: 'PENDING' }),
       data: expect.objectContaining({ status: 'CONFIRMED', paymentStatus: 'PAID' }),
     }));
+    expect(tx.outboxEvent.create).toHaveBeenCalledTimes(1);
     expect(tx.outboxEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         eventType: BOOKING_PAID_EVENT,
         aggregateId: 'b1',
       }),
     });
-    expect(notificationQueue.add).not.toHaveBeenCalled();
-    expect(packageQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('records one outbox event for a failed payment and no job', async () => {
+    prisma.payment.findFirst.mockResolvedValue({ id: 'pay1', bookingId: 'b1' });
+    tx.payment.findUniqueOrThrow.mockResolvedValue({ id: 'pay1', status: 'UNPAID', bookingId: 'b1' });
+    await service.processCallback({ transToken: 't1', status: 'FAILED' });
+
+    expect(tx.payment.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED' }) }));
+    expect(tx.outboxEvent.create).toHaveBeenCalledTimes(1);
+    expect(tx.outboxEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        eventType: PAYMENT_FAILED_EVENT,
+        aggregateId: 'b1',
+      }),
+    });
   });
 
   it('marks a payment late and unattached when the hold already closed', async () => {
@@ -110,12 +122,13 @@ describe('DpoService', () => {
         reconciliationStatus: 'LATE_UNMATCHED',
       }),
     });
-    expect(tx.outboxEvent.create).not.toHaveBeenCalled();
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      PAYMENT_LATE_JOB,
-      { bookingId: 'b1' },
-      expect.objectContaining({ jobId: 'late-payment-b1' }),
-    );
+    expect(tx.outboxEvent.create).toHaveBeenCalledTimes(1);
+    expect(tx.outboxEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        eventType: PAYMENT_LATE_EVENT,
+        aggregateId: 'b1',
+      }),
+    });
   });
 
   it('ignores a duplicate successful callback for a paid payment', async () => {
@@ -125,6 +138,5 @@ describe('DpoService', () => {
 
     expect(tx.booking.updateMany).not.toHaveBeenCalled();
     expect(tx.outboxEvent.create).not.toHaveBeenCalled();
-    expect(notificationQueue.add).not.toHaveBeenCalled();
   });
 });
