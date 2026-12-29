@@ -25,23 +25,43 @@ export class SearchService {
       ...(query.partnerId ? { partnerId: query.partnerId } : {}),
     };
 
-    if (!q) {
+    // No text and no city: plain list, newest first.
+    if (!q && !city) {
       return this.prisma.listing.findMany({
-        where: {
-          ...filter,
-          ...(city
-            ? { city: { contains: city, mode: 'insensitive' } }
-            : {}),
-        },
+        where: filter,
         include: LISTING_INCLUDE,
         orderBy: { createdAt: 'desc' },
       });
     }
 
-    // Full-text match with the generated tsvector, plus a fuzzy pg_trgm
-    // fallback for short words and typos. The indexes make both fast.
-    const like = `%${q}%`;
+    // Any text or city search uses the generated searchVector (full text)
+    // and the pg_trgm GIN indexes (fuzzy and substring match).
+    const qLike = q ? `%${q}%` : null;
     const cityLike = city ? `%${city}%` : null;
+    const textMatch = q
+      ? Prisma.sql`AND (
+          l."searchVector" @@ plainto_tsquery('simple', ${q})
+          OR l.title ILIKE ${qLike}
+          OR l.city ILIKE ${qLike}
+          OR l.title % ${q}
+          OR l.city % ${q}
+        )`
+      : Prisma.empty;
+    const cityMatch = city
+      ? Prisma.sql`AND (
+          l.city ILIKE ${cityLike}
+          OR l.city % ${city}
+        )`
+      : Prisma.empty;
+    const rank = q
+      ? Prisma.sql`
+          ts_rank(l."searchVector", plainto_tsquery('simple', ${q})) DESC,
+          GREATEST(
+            similarity(l.title, ${q}),
+            similarity(l.city, ${q})
+          ) DESC`
+      : Prisma.sql`similarity(l.city, ${city}) DESC`;
+
     const ranked = await this.prisma.$queryRaw<Array<{ id: string }>>(
       Prisma.sql`
         SELECT l.id
@@ -49,20 +69,10 @@ export class SearchService {
         WHERE l.status = 'ACTIVE'
           ${query.type ? Prisma.sql`AND l.type = ${query.type}::"ListingType"` : Prisma.empty}
           ${query.partnerId ? Prisma.sql`AND l."partnerId" = ${query.partnerId}` : Prisma.empty}
-          ${cityLike ? Prisma.sql`AND l.city ILIKE ${cityLike}` : Prisma.empty}
-          AND (
-            l."searchVector" @@ plainto_tsquery('simple', ${q})
-            OR l.title ILIKE ${like}
-            OR l.city ILIKE ${like}
-            OR l.title % ${q}
-            OR l.city % ${q}
-          )
+          ${cityMatch}
+          ${textMatch}
         ORDER BY
-          ts_rank(l."searchVector", plainto_tsquery('simple', ${q})) DESC,
-          GREATEST(
-            similarity(l.title, ${q}),
-            similarity(l.city, ${q})
-          ) DESC,
+          ${rank},
           l."createdAt" DESC
         LIMIT 100
       `,
