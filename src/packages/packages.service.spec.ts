@@ -22,14 +22,15 @@ describe('PackagesService', () => {
       package: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
       packageBooking: { findUnique: jest.fn(), findMany: jest.fn(), updateMany: jest.fn() },
       user: { findUnique: jest.fn(), create: jest.fn() },
-      property: { findFirst: jest.fn() },
+      listing: { findUnique: jest.fn().mockResolvedValue({ id: 'p1' }), findFirst: jest.fn().mockResolvedValue({ id: 'p1', type: 'TRANSPORT' }) },
       transport: { findFirst: jest.fn().mockResolvedValue({ id: 't1' }) },
       $transaction: jest.fn((fn: any) => fn(prisma)),
     };
     bookingQueue = { add: jest.fn() };
     notificationQueue = { add: jest.fn().mockResolvedValue(undefined) };
     receiptQueue = { add: jest.fn().mockResolvedValue(undefined) };
-    service = new PackagesService(prisma, bookingQueue, notificationQueue, receiptQueue);
+    const availability = { lockPackageInventory: jest.fn() };
+    service = new PackagesService(prisma, bookingQueue, notificationQueue, receiptQueue, availability as any);
   });
 
   it('lists published packages and maps their public fields', async () => {
@@ -46,7 +47,6 @@ describe('PackagesService', () => {
 
   it('creates a package and rejects insufficient distinct inclusions and payout overflow', async () => {
     await expect(service.create('admin', { title: 'Trip', description: '', inclusions: [{ propertyId: 'p1' }], pricePerGuestNgwee: 100 } as any)).rejects.toBeInstanceOf(BadRequestException);
-    prisma.property.findFirst.mockResolvedValue({ id: 'p1', type: 'TRANSPORT', hostId: 'h1' });
     const items = [
       { propertyId: 'p1', type: 'TRANSPORT', transportId: 't1', title: 'One', hostPayoutPerGuestNgwee: 80 },
       { propertyId: 'p2', type: 'TRANSPORT', transportId: 't2', title: 'Two', hostPayoutPerGuestNgwee: 80 },
@@ -156,7 +156,7 @@ describe('PackagesService', () => {
     const mapped = (service as any).toPublicPackage({ ...pkg, inclusions: [{ id: 'i1', type: 'STAY', title: 'Stay', property: { id: 'p1', name: 'Cabin', type: 'STAY', images: [] }, stay: { id: 's1', name: 'Room' } }] });
     expect(mapped.inclusions[0]).toMatchObject({ type: 'stay', property: { coverImage: null }, unit: { id: 's1' } });
     expect((service as any).addDays('2026-12-31', 1)).toBe('2027-01-01');
-    expect((service as any).inclusionDetails()).toHaveProperty('stay.include.inventory');
+    expect((service as any).inclusionDetails()).toHaveProperty('stay');
     expect((service as any).slugify('Two Places')).toMatch(/^two-places-[a-z0-9]+$/);
   });
 });

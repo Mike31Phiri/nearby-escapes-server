@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import {
@@ -51,9 +52,9 @@ export class BookingsService {
     const stayIds = [...new Set(inclusions.filter((item) => item.type === 'STAY' && item.stayId).map((item) => item.stayId))].sort();
     const slotIds = [...new Set(inclusions.filter((item) => item.type === 'EXPERIENCE' && item.experienceSlotId).map((item) => item.experienceSlotId))].sort();
     const transportIds = [...new Set(inclusions.filter((item) => item.type === 'TRANSPORT' && item.transportId).map((item) => item.transportId))].sort();
-    if (stayIds.length) await tx.$queryRaw`SELECT "id" FROM "StayInventory" WHERE "stayId" IN (${Prisma.join(stayIds)}) AND "isActive" = true AND "deletedAt" IS NULL ORDER BY "id" FOR UPDATE`;
-    if (slotIds.length) await tx.$queryRaw`SELECT "id" FROM "ExperienceSlot" WHERE "id" IN (${Prisma.join(slotIds)}) AND "isActive" = true AND "deletedAt" IS NULL ORDER BY "id" FOR UPDATE`;
-    if (transportIds.length) await tx.$queryRaw`SELECT "id" FROM "TransportInventory" WHERE "transportId" IN (${Prisma.join(transportIds)}) AND "isActive" = true AND "deletedAt" IS NULL ORDER BY "id" FOR UPDATE`;
+    if (stayIds.length) await tx.$queryRaw`SELECT "id" FROM "StayInventory" WHERE "stayId" IN (${Prisma.join(stayIds)}) ORDER BY "id" FOR UPDATE`;
+    if (slotIds.length) await tx.$queryRaw`SELECT "id" FROM "EscapeSlot" WHERE "id" IN (${Prisma.join(slotIds)}) ORDER BY "id" FOR UPDATE`;
+    if (transportIds.length) await tx.$queryRaw`SELECT "id" FROM "TransportInventory" WHERE "transportId" IN (${Prisma.join(transportIds)}) ORDER BY "id" FOR UPDATE`;
   }
 
   async create(
@@ -626,7 +627,8 @@ export class BookingsService {
     userId: string,
     query: GetGuestBookingsQueryDto,
   ): Promise<GuestBookingItemDto[]> {
-    const targetUserId = query.userId || userId;
+    // A guest lists only their own bookings. Never read a guest id from the query.
+    const targetUserId = userId;
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(query.limit) || 20));
     const grouped = await this.getGuestBookingsGrouped(targetUserId);
@@ -1557,6 +1559,35 @@ export class BookingsService {
    * PENDING, UNPAID booking to FAILED. A payment confirmation that wins first
    * keeps the booking, and this method then restores nothing.
    */
+  /**
+   * Global safety net for every open booking hold (stay, escape, transport).
+   * Runs every minute, finds PENDING UNPAID bookings past their window and
+   * calls expireHold for each one. Package child bookings are skipped because
+   * the package hold cron in PackagesService expires the whole package.
+   */
+  @Cron('*/60 * * * * *', { name: 'expire-pending-holds' })
+  async handleExpiredHolds() {
+    const overdue = await this.prisma.booking.findMany({
+      where: {
+        status: 'PENDING',
+        paymentStatus: 'UNPAID',
+        packageBookingId: null,
+        expiresAt: { lte: new Date() },
+      },
+      select: { id: true },
+      take: 100,
+    });
+    for (const booking of overdue) {
+      try {
+        await this.expireHold(booking.id);
+      } catch (err: any) {
+        this.logger.error(
+          `Hold expiry failed for ${booking.id}: ${err.message}`,
+        );
+      }
+    }
+  }
+
  async expireHold(bookingId: string): Promise<boolean> {
   const now = new Date();
 

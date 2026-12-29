@@ -23,7 +23,7 @@ describe('BookingsService read methods', () => {
     prisma.packageBooking.findMany.mockResolvedValue([]);
     await expect(service.getGuestBookingsGrouped('u1')).resolves.toMatchObject({ stats: { totalBookingsCount: 0 } });
     await expect(service.getGuestBookings('u1', { category: 'upcoming', page: 0, limit: 0 } as any)).resolves.toEqual([]);
-    expect(prisma.booking.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { guestId: 'u1' } }));
+    expect(prisma.booking.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { guestId: 'u1', deletedAt: null } }));
   });
 
   it('finds a booking for an involved party and rejects missing or unrelated records', async () => {
@@ -37,9 +37,9 @@ describe('BookingsService read methods', () => {
   it('filters personal bookings by guest or host', async () => {
     prisma.booking.findMany.mockResolvedValue([]);
     await expect(service.findMyBookings('u1')).resolves.toEqual([]);
-    expect(prisma.booking.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { guestId: 'u1' } }));
+    expect(prisma.booking.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { guestId: 'u1', deletedAt: null } }));
     await service.findMyBookings('h1', 'host');
-    expect(prisma.booking.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { hostId: 'h1' } }));
+    expect(prisma.booking.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { hostId: 'h1', deletedAt: null } }));
   });
 
   it('formats package bookings and omits package reads for host views', async () => {

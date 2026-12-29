@@ -32,7 +32,7 @@ export class GuestProfileController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('GUEST')
-  @Post('profile/avatar')
+  @Post('avatar')
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FileInterceptor('avatar'))
   uploadAvatar(@CurrentUser() user: User, @UploadedFile() file: Express.Multer.File) {

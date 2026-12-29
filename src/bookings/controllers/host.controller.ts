@@ -10,7 +10,7 @@ import { CancelBookingDto } from '../dto/cancel-booking.dto';
 
 @ApiTags('Host bookings')
 @ApiBearerAuth('access-token')
-@Controller('bookings/host')
+@Controller('host/bookings')
 @UseGuards(JwtAuthGuard, BookingRoleGuard)
 @Roles('HOST')
 export class HostBookingsController {

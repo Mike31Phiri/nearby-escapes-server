@@ -403,7 +403,15 @@ export class PackagesService {
   async releaseHold(bookingRef: string, userId: string) {
     const booking = await this.prisma.packageBooking.findUnique({
       where: { bookingRef },
-      include: { bookings: { include: { transportBooking: true } } },
+      include: {
+        bookings: {
+          include: {
+            stayBooking: { include: { stayInventory: true } },
+            experienceBooking: true,
+            transportBooking: true,
+          },
+        },
+      },
     });
     if (!booking) throw new NotFoundException('Package booking not found');
     if (booking.guestId !== userId) throw new NotFoundException('Package booking not found');
@@ -416,12 +424,7 @@ export class PackagesService {
       });
       if (changed.count !== 1) throw new ConflictException('The package hold has already changed status.');
       for (const child of booking.bookings) {
-        if (child.transportBooking) {
-          await tx.transportInventory.update({
-            where: { id: child.transportBooking.transportInventoryId },
-            data: { availableSeats: { increment: child.transportBooking.seats } },
-          });
-        }
+        await this.restoreChildInventory(tx, child);
       }
       await tx.booking.updateMany({
         where: { packageBookingId: booking.id, status: 'PENDING' },
@@ -441,15 +444,14 @@ export class PackagesService {
       if (transition.count !== 1) return false;
       const children = await tx.booking.findMany({
         where: { packageBookingId, status: 'PENDING' },
-        include: { transportBooking: true },
+        include: {
+          stayBooking: { include: { stayInventory: true } },
+          experienceBooking: true,
+          transportBooking: true,
+        },
       });
-      for (const booking of children) {
-        if (booking.transportBooking) {
-          await tx.transportInventory.update({
-            where: { id: booking.transportBooking.transportInventoryId },
-            data: { availableSeats: { increment: booking.transportBooking.seats } },
-          });
-        }
+      for (const child of children) {
+        await this.restoreChildInventory(tx, child);
       }
       await tx.booking.updateMany({
         where: { packageBookingId, status: 'PENDING' },
@@ -465,6 +467,46 @@ export class PackagesService {
       );
     }
     return expired;
+  }
+
+  /** Gives back the inventory held by one package child booking. */
+  private async restoreChildInventory(tx: any, child: any): Promise<void> {
+    if (child.stayBooking) {
+      const sb = child.stayBooking;
+      const roomTypeId = sb.stayInventory?.roomTypeId;
+      if (!roomTypeId) return;
+      const nights = stayNights(
+        sb.checkIn.toISOString().slice(0, 10),
+        sb.checkOut.toISOString().slice(0, 10),
+      );
+      if (!nights.length) return;
+      await tx.stayInventory.updateMany({
+        where: {
+          stayId: sb.stayId,
+          roomTypeId,
+          date: {
+            in: nights.map((night) => new Date(`${night}T00:00:00.000Z`)),
+          },
+        },
+        data: { availableUnits: { increment: sb.units ?? 1 } },
+      });
+    } else if (child.experienceBooking) {
+      const eb = child.experienceBooking;
+      await tx.escapeInventory.updateMany({
+        where: {
+          escapeId: eb.experienceId,
+          slotId: eb.experienceSlotId,
+          date: eb.date,
+        },
+        data: { availableSpots: { increment: eb.guests } },
+      });
+    } else if (child.transportBooking) {
+      const tb = child.transportBooking;
+      await tx.transportInventory.updateMany({
+        where: { id: tb.transportInventoryId },
+        data: { availableSeats: { increment: tb.seats } },
+      });
+    }
   }
 
   @Cron('*/60 * * * * *', { name: 'expire-pending-package-holds' })

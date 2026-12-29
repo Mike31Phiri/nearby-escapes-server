@@ -12,7 +12,7 @@ import { UpdateBookingDto } from '../dto/update-booking.dto';
 
 @ApiTags('Admin bookings')
 @ApiBearerAuth('access-token')
-@Controller('bookings/admin')
+@Controller('admin/bookings')
 @UseGuards(JwtAuthGuard, BookingRoleGuard)
 @Roles('ADMIN', 'SUPER_ADMIN')
 export class AdminBookingsController {
