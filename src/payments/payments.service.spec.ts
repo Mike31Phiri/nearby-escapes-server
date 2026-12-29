@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
 import { PaymentsService } from './payments.service';
 
 jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
@@ -9,8 +9,6 @@ describe('PaymentsService', () => {
   let airtel: any;
   let mtn: any;
   let eskrow: any;
-  let bookings: any;
-  let outbox: any;
   let service: PaymentsService;
   const user = {
     id: 'u1',
@@ -61,11 +59,6 @@ describe('PaymentsService', () => {
         message: 'Continue on the Eskrow payment page to finish the payment.',
       }),
     };
-    bookings = {
-      create: jest.fn(),
-      cancel: jest.fn().mockResolvedValue({}),
-    };
-    outbox = { record: jest.fn().mockResolvedValue({}) };
     prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
     service = new PaymentsService(
       { get: jest.fn().mockReturnValue('') } as any,
@@ -74,8 +67,6 @@ describe('PaymentsService', () => {
       airtel,
       mtn,
       eskrow,
-      bookings,
-      outbox,
     );
     jest.clearAllMocks();
   });
@@ -118,69 +109,6 @@ describe('PaymentsService', () => {
     await expect(service.initiate(user, dto('paypal'))).rejects.toBeInstanceOf(
       BadRequestException,
     );
-  });
-
-  it('rebooks a late payment onto a new booking with one outbox event', async () => {
-    prisma.payment = {
-      findUnique: jest.fn().mockResolvedValue({
-        id: 'pay1',
-        userId: 'u1',
-        status: 'PAID',
-        bookingId: null,
-        reconciliationStatus: 'LATE_UNMATCHED',
-        paidAt: new Date('2026-12-20T10:00:00Z'),
-        originalBooking: { bookingRef: 'NE-OLD', status: 'FAILED' },
-      }),
-      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-    };
-    prisma.booking = { updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
-    bookings.create.mockResolvedValue({ id: 'b-new', bookingRef: 'NE-NEW' });
-
-    const result = await service.rebookLatePayment('admin1', 'pay1', {
-      propertyId: 'p1',
-      guests: 2,
-      checkIn: '2027-01-02',
-      checkOut: '2027-01-04',
-    } as any);
-
-    expect(result).toMatchObject({ success: true, bookingRef: 'NE-NEW' });
-    expect(bookings.create).toHaveBeenCalledWith(
-      'admin1',
-      expect.objectContaining({ idempotencyKey: 'rebook-pay1' }),
-      { guestId: 'u1' },
-    );
-    expect(prisma.booking.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: 'CONFIRMED', paymentStatus: 'PAID' }) }),
-    );
-    expect(outbox.record).toHaveBeenCalledWith(
-      prisma,
-      'booking.status.Paid',
-      'b-new',
-      { bookingId: 'b-new' },
-    );
-  });
-
-  it('releases the claim and rejects when the rebook dates have no inventory', async () => {
-    prisma.payment = {
-      findUnique: jest.fn().mockResolvedValue({
-        id: 'pay1',
-        userId: 'u1',
-        status: 'PAID',
-        bookingId: null,
-        reconciliationStatus: 'LATE_UNMATCHED',
-        originalBooking: null,
-      }),
-      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-    };
-    bookings.create.mockRejectedValue(new ConflictException('no units'));
-
-    await expect(
-      service.rebookLatePayment('admin1', 'pay1', { propertyId: 'p1', guests: 1 } as any),
-    ).rejects.toBeInstanceOf(ConflictException);
-    expect(prisma.payment.updateMany).toHaveBeenLastCalledWith({
-      where: { id: 'pay1', bookingId: null, reconciliationStatus: 'RECONCILING' },
-      data: { reconciliationStatus: 'LATE_UNMATCHED' },
-    });
   });
 
   it('turns a gateway error into a bad request and writes no reference', async () => {

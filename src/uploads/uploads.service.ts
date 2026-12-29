@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from './s3.service';
+import { MalwareScannerService } from './malware-scanner.service';
 
 export interface UploadFile {
   buffer: Buffer;
@@ -15,7 +16,26 @@ export class UploadsService {
   constructor(
     private prisma: PrismaService,
     private s3: S3Service,
+    private malwareScanner: MalwareScannerService,
   ) {}
+
+  async uploadAvatar(file: Express.Multer.File) {
+    if (!file) throw new Error('No file provided');
+    let buffer = file.buffer;
+    if (!buffer && file.path) {
+      const fs = await import('fs');
+      if (fs.existsSync(file.path)) buffer = fs.readFileSync(file.path);
+    }
+    if (buffer) {
+      this.malwareScanner.validateBuffer(buffer, file.mimetype, file.originalname);
+    }
+    if (!buffer) throw new BadRequestException('No file buffer available');
+    const result = await this.s3.upload(buffer, file.originalname, {
+      folder: 'avatars',
+      contentType: file.mimetype,
+    });
+    return { url: result.url, key: result.key };
+  }
 
   /**
    * Upload one or more files to S3 and return their URLs.

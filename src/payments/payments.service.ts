@@ -14,10 +14,8 @@ import { AirtelMoneyService } from './airtel-money.service';
 import { MtnMoneyService } from './mtn-money.service';
 import { EskrowService } from './eskrow.service';
 import { InitiatePaymentDto } from './dto/initiate-payment.dto';
-import { CreateBookingDto } from '../bookings/dto/create-booking.dto';
-import { BookingPaymentService } from '../bookings/services/booking-payment.service';
 import { PayBookingDto } from './dto/pay-booking.dto';
-import { BOOKING_PAID_EVENT, OutboxService } from '../outbox/outbox.service';
+import { CreateTokenDto } from './dto/create-token.dto';
 import {
   GatewayChargeResult,
   GatewayName,
@@ -48,9 +46,19 @@ export class PaymentsService {
     private airtel: AirtelMoneyService,
     private mtn: MtnMoneyService,
     private eskrow: EskrowService,
-    private bookings: BookingPaymentService,
-    private outbox: OutboxService,
   ) {}
+
+  createDpoPaymentToken(user: User, dto: CreateTokenDto) {
+    return this.dpo.createPaymentToken(user, dto);
+  }
+
+  verifyDpoPayment(transToken: string, user: User) {
+    return this.dpo.verifyPayment(transToken, user);
+  }
+
+  handleDpoWebhook(payload: any) {
+    return this.dpo.handleCallback(payload);
+  }
 
   /**
    * POST /payments. The booking already exists. The guest sends the payment
@@ -193,152 +201,6 @@ export class PaymentsService {
           select: { id: true, bookingRef: true, status: true },
         },
       },
-    });
-  }
-
-  /**
-   * Admin rebooking for one late payment.
-   *
-   * 1. Claim the payment with one conditional update. Only one admin can win.
-   * 2. Create a new booking. The normal booking path checks and takes
-   *    inventory atomically.
-   * 3. Attach the payment to the new booking in one transaction.
-   * 4. Ask the booking worker to confirm it and send the receipt.
-   *
-   * A lost inventory race or a lost attach race releases the claim and leaves
-   * the payment as LATE_UNMATCHED for a retry or a refund.
-   */
-  async rebookLatePayment(
-    adminId: string,
-    paymentId: string,
-    dto: CreateBookingDto,
-  ) {
-    const payment = await this.prisma.payment.findUnique({
-      where: { id: paymentId },
-      include: {
-        originalBooking: { select: { bookingRef: true, status: true } },
-      },
-    });
-    if (!payment) throw new NotFoundException('Payment not found');
-    if (payment.status !== 'PAID') {
-      throw new BadRequestException('Only a successful payment can be rebooked.');
-    }
-    if (payment.reconciliationStatus === 'RECONCILED') {
-      throw new ConflictException(
-        'This payment is already attached to a booking.',
-      );
-    }
-    if (
-      payment.reconciliationStatus !== 'LATE_UNMATCHED' ||
-      payment.bookingId
-    ) {
-      throw new ConflictException(
-        'This payment is not a late, unattached payment.',
-      );
-    }
-
-    const claim = await this.prisma.payment.updateMany({
-      where: {
-        id: payment.id,
-        bookingId: null,
-        status: 'PAID',
-        reconciliationStatus: 'LATE_UNMATCHED',
-      },
-      data: { reconciliationStatus: 'RECONCILING' },
-    });
-    if (claim.count !== 1) {
-      throw new ConflictException(
-        'Another admin is rebooking this payment. Reload the payment.',
-      );
-    }
-
-    let created: any;
-    try {
-      created = await this.bookings.create(
-        adminId,
-        {
-          ...dto,
-          idempotencyKey:
-            dto.idempotencyKey?.trim() || `rebook-${payment.id}`,
-        },
-        { guestId: payment.userId },
-      );
-    } catch (err: unknown) {
-      await this.releaseClaim(payment.id);
-      if (err instanceof ConflictException) {
-        throw new ConflictException(
-          'Inventory is no longer available for these dates. Choose other dates or refund the payment.',
-        );
-      }
-      throw err;
-    }
-
-    try {
-      // One transaction: attach the payment, confirm the new booking and write
-      // the outbox event. The outbox publisher adds the notification and the
-      // receipt job after the commit.
-      await this.prisma.$transaction(async (tx) => {
-        const link = await tx.payment.updateMany({
-          where: {
-            id: payment.id,
-            bookingId: null,
-            reconciliationStatus: 'RECONCILING',
-          },
-          data: {
-            bookingId: created.id,
-            reconciliationStatus: 'RECONCILED',
-            reconciledAt: new Date(),
-            reconciledBy: adminId,
-          },
-        });
-        if (link.count !== 1) {
-          throw new ConflictException(
-            'The payment changed while the booking was created. Reload it.',
-          );
-        }
-        const confirmed = await tx.booking.updateMany({
-          where: { id: created.id, status: 'PENDING', paymentStatus: 'UNPAID' },
-          data: { status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null },
-        });
-        if (confirmed.count !== 1) {
-          throw new ConflictException(
-            'The new booking could not be confirmed. Reload the payment.',
-          );
-        }
-        await this.outbox.record(tx, BOOKING_PAID_EVENT, created.id, {
-          bookingId: created.id,
-        });
-      });
-    } catch (err: unknown) {
-      // The new booking must not keep inventory when the link fails.
-      await this.bookings
-        .cancel(created.id, adminId, 'Rebooking could not attach the payment')
-        .catch((cancelError: Error) =>
-          this.logger.error(
-            `Could not cancel booking ${created.bookingRef}: ${cancelError.message}`,
-          ),
-        );
-      await this.releaseClaim(payment.id);
-      throw err;
-    }
-
-    return {
-      success: true,
-      paymentId: payment.id,
-      originalBookingRef: payment.originalBooking?.bookingRef ?? null,
-      bookingRef: created.bookingRef,
-      booking: created,
-    };
-  }
-
-  private async releaseClaim(paymentId: string): Promise<void> {
-    await this.prisma.payment.updateMany({
-      where: {
-        id: paymentId,
-        bookingId: null,
-        reconciliationStatus: 'RECONCILING',
-      },
-      data: { reconciliationStatus: 'LATE_UNMATCHED' },
     });
   }
 

@@ -194,32 +194,6 @@ export class UsersService {
     };
   }
 
-  async getPublicProfile(id: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        name: true,
-        avatar: true,
-        role: true,
-        verificationStatus: true,
-        createdAt: true,
-      },
-    });
-    if (!user) throw new NotFoundException('User not found');
-    return {
-      id: user.id,
-      name: user.name,
-      avatar: user.avatar,
-      createdAt: user.createdAt,
-      joinedAt: user.createdAt,
-      role: user.role.toLowerCase(),
-      businessName: user.name,
-      isApproved:
-        user.role === 'HOST' && user.verificationStatus === 'VERIFIED',
-    };
-  }
-
   async updateProfile(id: string, dto: UpdateUserDto) {
     const data: Record<string, any> = {};
 

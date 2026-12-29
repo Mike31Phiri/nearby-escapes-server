@@ -83,6 +83,10 @@ export class PackageInclusionInputDto {
 export class CreatePackageDto {
   @ApiProperty()
   @IsString()
+  listingId: string;
+
+  @ApiProperty()
+  @IsString()
   title: string;
 
   @ApiProperty()
@@ -118,6 +122,11 @@ export class CreatePackageDto {
 }
 
 export class UpdatePackageDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  listingId?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

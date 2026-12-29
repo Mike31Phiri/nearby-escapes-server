@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
-import { NotificationsController } from './notifications.controller';
+import { AdminNotificationsController } from './controllers/admin.controller';
+import { GuestNotificationsController } from './controllers/guest.controller';
+import { HostNotificationsController } from './controllers/host.controller';
 import { NotificationsService } from './notifications.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { MailModule } from '../mail/mail.module';
@@ -15,7 +17,11 @@ import { NotificationEventsProcessor } from './notification-events.processor';
     QueuesModule,
     BullModule.registerQueue({ name: NOTIFICATION_EVENTS_QUEUE }),
   ],
-  controllers: [NotificationsController],
+  controllers: [
+    GuestNotificationsController,
+    HostNotificationsController,
+    AdminNotificationsController,
+  ],
   providers: [NotificationsService, NotificationEventsProcessor],
   exports: [NotificationsService],
 })

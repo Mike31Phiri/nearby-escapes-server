@@ -29,7 +29,7 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from './guards/optional-jwt-auth.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { Public } from './decorators/public.decorator';
-import type { User } from '@prisma/client';
+import { Role, type User } from '@prisma/client';
 
 const COOKIE_NAME = 'access_token';
 
@@ -187,8 +187,12 @@ export class AuthController {
     return this.loginWithRole(dto, res);
   }
 
-  private async registerWithRole(dto: RegisterDto) {
-    const { user, message } = await this.authService.register(dto);
+  private async registerWithRole(
+    dto: RegisterDto,
+    role: Role = Role.GUEST,
+    _res?: any,
+  ) {
+    const { user, message } = await this.authService.register(dto, role);
     return { user, message };
   }
 

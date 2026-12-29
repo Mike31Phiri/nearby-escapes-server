@@ -21,7 +21,7 @@ import {
   applyDiscount,
   pickRateRule,
   stayNights,
-} from '../properties/pricing.util';
+} from '../listings/pricing.util';
 import {
   formatBooking,
   groupBookingsByCategory,
@@ -959,29 +959,211 @@ export class BookingsService {
     return { id: booking.id, deletedAt };
   }
 
-  async rebookFailedBooking(
-    idOrRef: string,
+  async rebookExistingBooking(
+    bookingId: string,
+    paymentId: string,
     adminId: string,
-    dto: CreateBookingDto,
   ) {
-    const failedBooking = await this.prisma.booking.findFirst({
-      where: { OR: [{ id: idOrRef }, { bookingRef: idOrRef }] },
-      select: { id: true, guestId: true, status: true },
-    });
-    if (!failedBooking) throw new NotFoundException('Booking not found');
-    if (failedBooking.status !== 'FAILED') {
-      throw new ConflictException('Only failed bookings can be rebooked');
-    }
-    const rebooked = await this.create(
-      adminId,
-      { ...dto, idempotencyKey: dto.idempotencyKey?.trim() || `admin-rebook-${failedBooking.id}` },
-      { guestId: failedBooking.guestId },
-    );
-    return {
-      originalBookingId: failedBooking.id,
-      originalBookingStatus: failedBooking.status,
-      rebooked,
-    };
+      const booking = await this.prisma.booking.findFirst({
+        where: {
+          OR: [{ id: bookingId }, { bookingRef: bookingId }],
+        },
+        include: {
+          stayBooking: { include: { stayInventory: true } },
+          experienceBooking: true,
+          transportBooking: true,
+        },
+      });
+      if (!booking) throw new NotFoundException('Booking not found');
+      if (booking.status !== 'FAILED') {
+        throw new ConflictException('Only failed bookings can be rebooked');
+      }
+
+      const payment = await this.prisma.payment.findUnique({
+        where: { id: paymentId },
+        select: {
+          id: true,
+          status: true,
+          bookingId: true,
+          originalBookingId: true,
+          reconciliationStatus: true,
+        },
+      });
+      if (!payment) throw new NotFoundException('Payment not found');
+      if (payment.status !== 'PAID') {
+        throw new BadRequestException('Only a successful payment can be rebooked');
+      }
+      if (
+        payment.reconciliationStatus !== 'LATE_UNMATCHED' ||
+        payment.bookingId ||
+        payment.originalBookingId !== booking.id
+      ) {
+        throw new ConflictException(
+          'This payment is not a late payment for the selected booking',
+        );
+      }
+
+      const claim = await this.prisma.payment.updateMany({
+        where: {
+          id: payment.id,
+          bookingId: null,
+          originalBookingId: booking.id,
+          status: 'PAID',
+          reconciliationStatus: 'LATE_UNMATCHED',
+        },
+        data: { reconciliationStatus: 'RECONCILING' },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException(
+          'Another admin is rebooking this payment. Reload it.',
+        );
+      }
+
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          if (booking.stayBooking) {
+            const sb = booking.stayBooking;
+            const nights = stayNights(
+              sb.checkIn.toISOString().slice(0, 10),
+              sb.checkOut.toISOString().slice(0, 10),
+            );
+            const rows = await tx.stayInventory.findMany({
+              where: {
+                stayId: sb.stayId,
+                roomTypeId: sb.stayInventory.roomTypeId,
+                date: {
+                  in: nights.map((night) => new Date(`${night}T00:00:00.000Z`)),
+                },
+              },
+            });
+            if (
+              rows.length !== nights.length ||
+              rows.some((row: any) => row.availableUnits < sb.units)
+            ) {
+              throw new ConflictException(
+                'Inventory is no longer available for these stay dates',
+              );
+            }
+            const held = await tx.stayInventory.updateMany({
+              where: {
+                id: { in: rows.map((row: any) => row.id) },
+                availableUnits: { gte: sb.units },
+              },
+              data: { availableUnits: { decrement: sb.units } },
+            });
+            if (held.count !== rows.length) {
+              throw new ConflictException(
+                'Inventory changed while the stay was being rebooked',
+              );
+            }
+          } else if (booking.experienceBooking) {
+            const eb = booking.experienceBooking;
+            const inventory = await tx.escapeInventory.findFirst({
+              where: {
+                escapeId: eb.experienceId,
+                slotId: eb.experienceSlotId,
+                date: eb.date,
+              },
+            });
+            if (!inventory || inventory.availableSpots < eb.guests) {
+              throw new ConflictException(
+                'Inventory is no longer available for this escape',
+              );
+            }
+            const held = await tx.escapeInventory.updateMany({
+              where: {
+                id: inventory.id,
+                availableSpots: { gte: eb.guests },
+              },
+              data: { availableSpots: { decrement: eb.guests } },
+            });
+            if (held.count !== 1) {
+              throw new ConflictException(
+                'Inventory changed while the escape was being rebooked',
+              );
+            }
+          } else if (booking.transportBooking) {
+            const tb = booking.transportBooking;
+            const inventory = await tx.transportInventory.findUnique({
+              where: { id: tb.transportInventoryId },
+            });
+            if (!inventory || inventory.availableSeats < tb.seats) {
+              throw new ConflictException(
+                'Inventory is no longer available for this transport',
+              );
+            }
+            const held = await tx.transportInventory.updateMany({
+              where: {
+                id: inventory.id,
+                availableSeats: { gte: tb.seats },
+              },
+              data: { availableSeats: { decrement: tb.seats } },
+            });
+            if (held.count !== 1) {
+              throw new ConflictException(
+                'Inventory changed while the transport was being rebooked',
+              );
+            }
+          }
+
+          const confirmed = await tx.booking.updateMany({
+            where: { id: booking.id, status: 'FAILED', paymentStatus: 'UNPAID' },
+            data: { status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null },
+          });
+          if (confirmed.count !== 1) {
+            throw new ConflictException(
+              'The booking changed while it was being rebooked',
+            );
+          }
+
+          const linked = await tx.payment.updateMany({
+            where: {
+              id: payment.id,
+              bookingId: null,
+              originalBookingId: booking.id,
+              reconciliationStatus: 'RECONCILING',
+            },
+            data: {
+              bookingId: booking.id,
+              reconciliationStatus: 'RECONCILED',
+              reconciledAt: new Date(),
+              reconciledBy: adminId,
+            },
+          });
+          if (linked.count !== 1) {
+            throw new ConflictException(
+              'The payment changed while the booking was rebooked',
+            );
+          }
+
+          await tx.outboxEvent.create({
+            data: {
+              eventType: 'booking.status.Paid',
+              aggregateId: booking.id,
+              payload: { bookingId: booking.id },
+            },
+          });
+        });
+      } catch (err) {
+        await this.prisma.payment.updateMany({
+          where: {
+            id: payment.id,
+            bookingId: null,
+            reconciliationStatus: 'RECONCILING',
+          },
+          data: { reconciliationStatus: 'LATE_UNMATCHED' },
+        });
+        throw err;
+      }
+
+      return {
+        success: true,
+        bookingId: booking.id,
+        bookingRef: booking.bookingRef,
+        paymentId: payment.id,
+        status: 'CONFIRMED',
+        paymentStatus: 'PAID',
+      };
   }
 
   async cancel(

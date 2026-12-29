@@ -1,9 +1,17 @@
 import { Module } from '@nestjs/common';
-import { HomeController } from './home.controller';
+import { AdminHomeController } from './controllers/admin.controller';
+import { GuestHomeController } from './controllers/guest.controller';
+import { HostHomeController } from './controllers/host.controller';
 import { HomeService } from './home.service';
+import { ListingsModule } from '../listings/listings.module';
 
 @Module({
-  controllers: [HomeController],
+  imports: [ListingsModule],
+  controllers: [
+    GuestHomeController,
+    HostHomeController,
+    AdminHomeController,
+  ],
   providers: [HomeService],
 })
 export class HomeModule {}

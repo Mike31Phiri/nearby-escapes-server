@@ -22,7 +22,7 @@ import {
 } from '../queues/queues.constants';
 import { BookPackageDto, CreatePackageDto, PackageInclusionInputDto, UpdatePackageDto } from './dto/packages.dto';
 import { BookingsService } from '../bookings/bookings.service';
-import { pickRateRule, stayNights } from '../properties/pricing.util';
+import { pickRateRule, stayNights } from '../listings/pricing.util';
 
 const PACKAGE_BOOKING_LOCK_KEY = 94721531;
 const PAYMENT_HOLD_MS = 10 * 60 * 1000;
@@ -70,6 +70,11 @@ export class PackagesService {
   }
 
   async create(adminId: string, dto: CreatePackageDto) {
+    const listing = await this.prisma.listing.findUnique({
+      where: { id: dto.listingId },
+      select: { id: true },
+    });
+    if (!listing) throw new BadRequestException('Listing not found.');
     const inclusions = await this.validateInclusions(dto.inclusions);
     this.assertPayoutAllocations(dto.pricePerGuestNgwee, dto.inclusions);
     const slug = this.slugify(dto.title);
@@ -84,6 +89,7 @@ export class PackagesService {
         pricePerGuest: dto.pricePerGuestNgwee,
         currency: dto.currency || 'ZMW',
         createdById: adminId,
+        listingId: dto.listingId,
         inclusions: { create: inclusions },
       },
       include: { inclusions: { orderBy: { sortOrder: 'asc' }, include: this.inclusionDetails() } },
@@ -113,6 +119,7 @@ export class PackagesService {
       return tx.package.update({
         where: { id },
         data: {
+          listingId: dto.listingId,
           title: dto.title?.trim(),
           slug: dto.title ? this.slugify(dto.title) : undefined,
           description: dto.description?.trim(),

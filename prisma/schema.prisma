@@ -91,6 +91,7 @@ model Listing {
   reviews           Review[]
   wishlistItems     WishlistItem[]
   packageInclusions PackageInclusion[]
+  packages          Package[]
 
   @@index([status, type])
   @@index([partnerId])
@@ -521,6 +522,7 @@ model Invoice {
 
 model Package {
   id            String             @id @default(uuid())
+  listingId     String
   slug          String             @unique
   title         String
   description   String
@@ -535,10 +537,44 @@ model Package {
   updatedAt     DateTime           @updatedAt
   deletedAt     DateTime?
   createdBy     User               @relation("PackageCreator", fields: [createdById], references: [id])
+  listing       Listing            @relation(fields: [listingId], references: [id])
   inclusions    PackageInclusion[]
   bookings      PackageBooking[]
+  packageTypes  PackageType[]
 
   @@index([status, deletedAt, publishedAt])
+  @@index([listingId])
+}
+
+/// A package type belongs to a package and owns its package-specific inventory.
+model PackageType {
+  id          String                @id @default(uuid())
+  packageId   String
+  type        PackageInclusionType
+  name        String
+  description String?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  package     Package               @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  inventory   PackageInventory[]
+
+  @@index([packageId])
+  @@index([type])
+}
+
+/// Package-owned inventory catalogue. The row id is the inventory id.
+model PackageInventory {
+  id            String      @id @default(uuid())
+  packageTypeId String
+  date          DateTime?   @db.Date
+  quantity      Int         @default(0)
+  price         Int?
+  currency      String      @default("ZMW")
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  packageType   PackageType @relation(fields: [packageTypeId], references: [id], onDelete: Cascade)
+
+  @@index([packageTypeId, date])
 }
 
 /// A fixed listing/unit in an admin-curated package itinerary.

@@ -6,10 +6,8 @@ import { GlobalJwtAuthGuard } from './auth/guards/global-jwt-auth.guard';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
-import { PropertiesModule } from './properties/properties.module';
+import { ListingsModule } from './listings/listings.module';
 import { BookingsModule } from './bookings/bookings.module';
-import { HostModule } from './host/host.module';
-import { AdminModule } from './admin/admin.module';
 import { PaymentsModule } from './payments/payments.module';
 import { ReviewsModule } from './reviews/reviews.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -24,6 +22,8 @@ import { ReceiptsModule } from './receipts/receipts.module';
 import { OutboxModule } from './outbox/outbox.module';
 import { PackagesModule } from './packages/packages.module';
 import { HomeModule } from './home/home.module';
+import { PayoutsModule } from './payouts/payouts.module';
+import { SearchModule } from './search/search.module';
 import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor';
 /*The consolidation of all the modules */
 @Module({
@@ -34,10 +34,8 @@ import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor'
     PrismaModule,
     AuthModule,
     UsersModule,
-    PropertiesModule,
+    ListingsModule,
     BookingsModule,
-    HostModule,
-    AdminModule,
     PaymentsModule,
     ReviewsModule,
     NotificationsModule,
@@ -51,6 +49,8 @@ import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor'
     OutboxModule,
     PackagesModule,
     HomeModule,
+    PayoutsModule,
+    SearchModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GlobalJwtAuthGuard },

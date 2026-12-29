@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
-import { ListingsService, PropertiesService } from './listings.service';
+import { ListingsService } from './listings.service';
+import { AdminListingsController } from './controllers/admin.controller';
+import { GuestListingsController } from './controllers/guest.controller';
 import { HostListingsController } from './controllers/host.controller';
 import { PrismaModule } from '../prisma/prisma.module';
 import { UploadsModule } from '../uploads/uploads.module';
@@ -10,7 +12,9 @@ import { UploadsModule } from '../uploads/uploads.module';
     UploadsModule,
   ],
   controllers: [
-    HostListingsController, AdminListingsController, GuestListingsController
+    HostListingsController,
+    AdminListingsController,
+    GuestListingsController,
   ],
   providers: [ListingsService],
   exports: [ListingsService],

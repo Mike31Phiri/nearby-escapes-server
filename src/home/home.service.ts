@@ -1,22 +1,29 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { ListingsService } from '../listings/listings.service';
 
 @Injectable()
 export class HomeService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly listings: ListingsService,
+  ) {}
 
-  async getHome(user: { id: string; role: string }) {
-    if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
-      return this.getAdminHome();
-    }
-    if (user.role === 'HOST') return this.getPartnerHome(user.id);
-
-    const [totalBookings, totalReviews, savedListings] = await Promise.all([
-      this.prisma.booking.count({ where: { guestId: user.id } }),
-      this.prisma.review.count({ where: { guestId: user.id } }),
-      this.prisma.wishlistItem.count({ where: { wishlist: { userId: user.id } } }),
-    ]);
-    return { role: 'customer', stats: { totalBookings, totalReviews, savedListings } };
+  async getGuestHome(userId: string) {
+    const [totalBookings, totalReviews, savedListings, featuredEscapes, featuredStays] =
+      await Promise.all([
+      this.prisma.booking.count({ where: { guestId: userId } }),
+      this.prisma.review.count({ where: { guestId: userId } }),
+      this.prisma.wishlistItem.count({ where: { wishlist: { userId: userId } } }),
+      this.listings.getFeaturedEscapes(6),
+      this.listings.getFeaturedStays(6),
+      ]);
+    return {
+      role: 'guest',
+      stats: { totalBookings, totalReviews, savedListings },
+      featuredEscapes,
+      featuredStays,
+    };
   }
 
   async getAdminHome() {
@@ -42,7 +49,7 @@ export class HomeService {
     };
   }
 
-  async getPartnerHome(hostId: string) {
+  async getHostHome(hostId: string) {
     const [totalListings, activeListings, totalBookings, pendingBookings] =
       await Promise.all([
         this.prisma.listing.count({ where: { partner: { userId: hostId } } }),
@@ -51,7 +58,7 @@ export class HomeService {
         this.prisma.booking.count({ where: { hostId, status: 'PENDING' } }),
       ]);
     return {
-      role: 'partner',
+      role: 'host',
       stats: { totalListings, activeListings, totalBookings, pendingBookings },
     };
   }

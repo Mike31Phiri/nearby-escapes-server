@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
-import { PaymentsController } from './payments.controller';
+import { AdminPaymentsController } from './controllers/admin.controller';
+import { GuestPaymentsController } from './controllers/guest.controller';
+import { PaymentCallbackController } from './controllers/callback.controller';
 import { DpoService } from './dpo.service';
 import { PaymentsService } from './payments.service';
 import { AirtelMoneyService } from './airtel-money.service';
@@ -27,7 +29,11 @@ import { PackagesModule } from '../packages/packages.module';
     BullModule.registerQueue({ name: PACKAGE_EVENTS_QUEUE }),
     BullModule.registerQueue({ name: NOTIFICATION_EVENTS_QUEUE }),
   ],
-  controllers: [PaymentsController],
+  controllers: [
+    GuestPaymentsController,
+    AdminPaymentsController,
+    PaymentCallbackController,
+  ],
   providers: [
     DpoService,
     PaymentsService,
