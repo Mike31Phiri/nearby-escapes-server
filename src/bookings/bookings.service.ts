@@ -683,16 +683,50 @@ export class BookingsService {
         payment: true,
       },
     });
-    if (!booking) throw new NotFoundException('Booking not found');
-    if (
-      booking.guestId !== userId &&
-      booking.hostId !== userId &&
-      userRole !== 'ADMIN' &&
-      userRole !== 'SUPER_ADMIN'
-    ) {
-      throw new ForbiddenException();
+    if (booking) {
+      if (
+        booking.guestId !== userId &&
+        booking.hostId !== userId &&
+        userRole !== 'ADMIN' &&
+        userRole !== 'SUPER_ADMIN'
+      ) {
+        throw new ForbiddenException();
+      }
+      return formatBooking(booking);
     }
-    return formatBooking(booking);
+
+    // Package bookings live in their own table. Guests, hosts and admins can
+    // read them by id or booking reference through the same route.
+    const packageBooking = await this.prisma.packageBooking.findFirst({
+      where: { OR: [{ id }, { bookingRef: id }] },
+      include: {
+        package: {
+          include: {
+            inclusions: {
+              orderBy: { sortOrder: 'asc' },
+              include: { property: true },
+            },
+          },
+        },
+        guest: { select: { id: true, name: true, email: true, phone: true } },
+        payment: true,
+        invoice: true,
+      },
+    });
+    if (!packageBooking) throw new NotFoundException('Booking not found');
+
+    const isAdmin = userRole === 'ADMIN' || userRole === 'SUPER_ADMIN';
+    if (packageBooking.guestId !== userId && !isAdmin) {
+      if (userRole !== 'HOST' && userRole !== 'host') {
+        throw new ForbiddenException();
+      }
+      const owned = await this.prisma.booking.findFirst({
+        where: { packageBookingId: packageBooking.id, hostId: userId },
+        select: { id: true },
+      });
+      if (!owned) throw new ForbiddenException();
+    }
+    return this.formatPackageBookingForList(packageBooking);
   }
 
   async getReceipt(id: string, userId: string, userRole: string) {
@@ -920,6 +954,65 @@ export class BookingsService {
       ...formatBooking(booking),
       deletedAt: booking.deletedAt,
     }));
+  }
+
+  async patchBookingByHost(
+    idOrRef: string,
+    userId: string,
+    dto: UpdateBookingDto,
+  ) {
+    const booking = await this.prisma.booking.findFirst({
+      where: { OR: [{ id: idOrRef }, { bookingRef: idOrRef }] },
+      select: { id: true, hostId: true },
+    });
+    if (booking) {
+      if (booking.hostId !== userId) {
+        throw new ForbiddenException(
+          'You can only edit bookings on your listings',
+        );
+      }
+      return this.patchBookingByAdmin(booking.id, dto);
+    }
+
+    const packageBooking = await this.prisma.packageBooking.findFirst({
+      where: { OR: [{ id: idOrRef }, { bookingRef: idOrRef }] },
+      select: { id: true },
+    });
+    if (!packageBooking) throw new NotFoundException('Booking not found');
+    const owned = await this.prisma.booking.findFirst({
+      where: { packageBookingId: packageBooking.id, hostId: userId },
+      select: { id: true },
+    });
+    if (!owned) {
+      throw new ForbiddenException('You can only edit bookings on your listings');
+    }
+
+    const data: Prisma.PackageBookingUpdateInput = {};
+    if (dto.customerName !== undefined) data.customerName = dto.customerName;
+    if (dto.customerPhone !== undefined) data.customerPhone = dto.customerPhone;
+    if (dto.customerEmail !== undefined) data.customerEmail = dto.customerEmail;
+    if (dto.amount !== undefined) data.amount = dto.amount;
+    if (!Object.keys(data).length) {
+      throw new BadRequestException('Send at least one booking field to update');
+    }
+    const updated = await this.prisma.packageBooking.update({
+      where: { id: packageBooking.id },
+      data,
+      include: {
+        package: {
+          include: {
+            inclusions: {
+              orderBy: { sortOrder: 'asc' },
+              include: { property: true },
+            },
+          },
+        },
+        guest: { select: { id: true, name: true, email: true, phone: true } },
+        payment: true,
+        invoice: true,
+      },
+    });
+    return this.formatPackageBookingForList(updated);
   }
 
   async patchBookingByAdmin(idOrRef: string, dto: UpdateBookingDto) {

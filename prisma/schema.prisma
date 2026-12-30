@@ -527,6 +527,7 @@ model Package {
   slug          String             @unique
   title         String
   description   String
+  searchVector  Unsupported("tsvector")?
   overview      String?
   imageUrl      String?
   pricePerGuest Int

@@ -88,7 +88,7 @@ export class ListingsService {
   // FORMATTING
   // ============================================================
 
-  private formatListing(listing: any) {
+  formatListing(listing: any) {
     const stay = listing.stay
       ? {
           id: listing.stay.id,
