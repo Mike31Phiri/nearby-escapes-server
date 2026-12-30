@@ -118,13 +118,6 @@ export class GuestBookingsGroupedDto {
 
 export class GetGuestBookingsQueryDto {
   @ApiPropertyOptional({
-    description: 'User id to list; defaults to the signed-in user',
-  })
-  @IsOptional()
-  @IsString()
-  userId?: string;
-
-  @ApiPropertyOptional({
     enum: ['upcoming', 'active', 'recent', 'cancelled', 'all'],
     description: 'Filter bookings by travel category',
   })

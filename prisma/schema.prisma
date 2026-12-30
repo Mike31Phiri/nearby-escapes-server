@@ -80,6 +80,7 @@ model Listing {
   type              ListingType
   title             String
   city              String
+  searchVector      Unsupported("tsvector")?
   currencyCode      String            @default("ZMW") @db.Char(3)
   status            ListingStatus     @default(DRAFT)
   createdAt         DateTime          @default(now())

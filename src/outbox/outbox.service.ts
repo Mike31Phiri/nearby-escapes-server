@@ -6,12 +6,28 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   BOOKING_CONFIRMED_NOTIFICATION_JOB,
   NOTIFICATION_EVENTS_QUEUE,
+  PACKAGE_CONFIRMED_NOTIFICATION_JOB,
+  PACKAGE_PAYMENT_FAILED_JOB,
+  PACKAGE_PAYMENT_LATE_JOB,
+  PACKAGE_RECEIPT_GENERATION_JOB,
+  PAYMENT_FAILED_JOB,
+  PAYMENT_LATE_JOB,
   RECEIPT_EVENTS_QUEUE,
   RECEIPT_GENERATION_JOB,
 } from '../queues/queues.constants';
 
-/** The only outbox event for now: a booking became PAID. */
+/** A booking became PAID. */
 export const BOOKING_PAID_EVENT = 'booking.status.Paid';
+/** A booking payment failed. */
+export const PAYMENT_FAILED_EVENT = 'payment.status.Failed';
+/** A booking payment arrived after its hold closed. */
+export const PAYMENT_LATE_EVENT = 'payment.status.Late';
+/** A package booking became PAID. */
+export const PACKAGE_PAID_EVENT = 'packageBooking.status.Paid';
+/** A package payment failed. */
+export const PACKAGE_PAYMENT_FAILED_EVENT = 'payment.status.PackageFailed';
+/** A package payment arrived after its hold closed. */
+export const PACKAGE_PAYMENT_LATE_EVENT = 'payment.status.PackageLate';
 
 const MAX_ATTEMPTS = 10;
 
@@ -105,21 +121,62 @@ export class OutboxService {
     aggregateId: string,
     payload: unknown,
   ): Promise<void> {
-    if (eventType !== BOOKING_PAID_EVENT) {
-      this.logger.warn(`Outbox: skip unknown event type ${eventType}`);
-      return;
+    switch (eventType) {
+      case BOOKING_PAID_EVENT:
+        await this.notificationQueue.add(
+          BOOKING_CONFIRMED_NOTIFICATION_JOB,
+          { bookingId: aggregateId },
+          { jobId: `booking-confirmed-notification-${aggregateId}` },
+        );
+        await this.receiptQueue.add(
+          RECEIPT_GENERATION_JOB,
+          { bookingId: aggregateId },
+          { jobId: `receipt-${aggregateId}` },
+        );
+        return;
+      case PAYMENT_FAILED_EVENT:
+        await this.notificationQueue.add(
+          PAYMENT_FAILED_JOB,
+          { bookingId: aggregateId },
+          { jobId: `failed-notification-${aggregateId}` },
+        );
+        return;
+      case PAYMENT_LATE_EVENT:
+        await this.notificationQueue.add(
+          PAYMENT_LATE_JOB,
+          { bookingId: aggregateId },
+          { jobId: `late-payment-${aggregateId}` },
+        );
+        return;
+      case PACKAGE_PAID_EVENT:
+        await this.notificationQueue.add(
+          PACKAGE_CONFIRMED_NOTIFICATION_JOB,
+          { packageBookingId: aggregateId },
+          { jobId: `package-confirmed-notification-${aggregateId}` },
+        );
+        await this.receiptQueue.add(
+          PACKAGE_RECEIPT_GENERATION_JOB,
+          { packageBookingId: aggregateId },
+          { jobId: `package-receipt-${aggregateId}` },
+        );
+        return;
+      case PACKAGE_PAYMENT_FAILED_EVENT:
+        await this.notificationQueue.add(
+          PACKAGE_PAYMENT_FAILED_JOB,
+          { packageBookingId: aggregateId },
+          { jobId: `package-failed-notification-${aggregateId}` },
+        );
+        return;
+      case PACKAGE_PAYMENT_LATE_EVENT:
+        await this.notificationQueue.add(
+          PACKAGE_PAYMENT_LATE_JOB,
+          { packageBookingId: aggregateId },
+          { jobId: `package-late-payment-${aggregateId}` },
+        );
+        return;
+      default:
+        this.logger.warn(`Outbox: skip unknown event type ${eventType}`);
+        return;
     }
-
-    const bookingId = aggregateId;
-    await this.notificationQueue.add(
-      BOOKING_CONFIRMED_NOTIFICATION_JOB,
-      { bookingId },
-      { jobId: `booking-confirmed-notification-${bookingId}` },
-    );
-    await this.receiptQueue.add(
-      RECEIPT_GENERATION_JOB,
-      { bookingId },
-      { jobId: `receipt-${bookingId}` },
-    );
   }
 }
