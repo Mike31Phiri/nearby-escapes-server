@@ -7,6 +7,7 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { BookingRoleGuard } from '../booking-role.guard';
 import { BookingsService } from '../bookings.service';
 import { CancelBookingDto } from '../dto/cancel-booking.dto';
+import { UpdateBookingDto } from '../dto/update-booking.dto';
 
 @ApiTags('Host bookings')
 @ApiBearerAuth('access-token')
@@ -19,6 +20,12 @@ export class HostBookingsController {
   @Get()
   list(@CurrentUser() user: User) {
     return this.bookings.findMyBookings(user.id, 'host');
+  }
+
+  @Get('all')
+  @ApiOperation({ summary: 'Read every booking in the table' })
+  listAll() {
+    return this.bookings.findAllBookings();
   }
 
   @Get(':id/receipt')
@@ -48,6 +55,16 @@ export class HostBookingsController {
   @HttpCode(HttpStatus.OK)
   checkOut(@CurrentUser() user: User, @Param('id') id: string) {
     return this.bookings.checkOut(id, user.id);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Edit a booking on a host listing' })
+  patch(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() dto: UpdateBookingDto,
+  ) {
+    return this.bookings.patchBookingByHost(id, user.id, dto);
   }
 
   @Patch(':id/status')
