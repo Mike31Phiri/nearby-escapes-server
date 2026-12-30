@@ -1,6 +1,6 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Min } from 'class-validator';
 
 const TYPE_ALIASES: Record<string, string> = {
   stay: 'STAY',
@@ -22,19 +22,19 @@ function normalizeType(value: unknown) {
 }
 
 export class SearchQueryDto {
-  @ApiPropertyOptional({ description: 'Free text: title, city, transport route' })
-  @IsOptional()
+  @ApiProperty({ description: 'Free text: title, description, city, transport route' })
+  @IsNotEmpty()
   @IsString()
-  q?: string;
+  q: string;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
     description: 'Active category: STAY, ESCAPE, TRANSPORT or PACKAGE',
     enum: ['STAY', 'ESCAPE', 'TRANSPORT', 'PACKAGE'],
   })
   @Transform(({ value }) => normalizeType(value))
-  @IsOptional()
+  @IsNotEmpty()
   @IsIn(['STAY', 'ESCAPE', 'TRANSPORT', 'PACKAGE'])
-  type?: string;
+  type: string;
 
   @ApiPropertyOptional()
   @IsOptional()

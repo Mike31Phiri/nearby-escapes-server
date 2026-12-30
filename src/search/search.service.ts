@@ -310,16 +310,6 @@ export class SearchService {
         listing: { city: { contains: city, mode: 'insensitive' } },
       });
     }
-    if (text) {
-      and.push({
-        OR: [
-          { title: { contains: text, mode: 'insensitive' } },
-          { description: { contains: text, mode: 'insensitive' } },
-          { listing: { title: { contains: text, mode: 'insensitive' } } },
-          { listing: { city: { contains: text, mode: 'insensitive' } } },
-        ],
-      });
-    }
     if (price) {
       and.push({ pricePerGuest: price });
     }
@@ -354,17 +344,65 @@ export class SearchService {
       });
     }
 
+    // Text search uses the package searchVector (full text) and the pg_trgm
+    // indexes on title and description. It also matches the listing title/city.
+    let rankedIds: string[] | null = null;
+    if (text) {
+      const qLike = `%${text}%`;
+      const ranked = await this.prisma.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`
+          SELECT p.id
+          FROM "Package" p
+          WHERE p.status = 'PUBLISHED'
+            AND p."deletedAt" IS NULL
+            AND (
+              p."searchVector" @@ plainto_tsquery('simple', ${text})
+              OR p.title ILIKE ${qLike}
+              OR p.description ILIKE ${qLike}
+              OR p.title % ${text}
+              OR p.description % ${text}
+              OR EXISTS (
+                SELECT 1 FROM "listings" l
+                WHERE l.id = p."listingId"
+                  AND (
+                    l.title ILIKE ${qLike}
+                    OR l.city ILIKE ${qLike}
+                    OR l.title % ${text}
+                    OR l.city % ${text}
+                  )
+              )
+            )
+          ORDER BY
+            ts_rank(p."searchVector", plainto_tsquery('simple', ${text})) DESC,
+            GREATEST(
+              similarity(p.title, ${text}),
+              similarity(p.description, ${text})
+            ) DESC,
+            p."publishedAt" DESC NULLS LAST
+          LIMIT 100
+        `,
+      );
+      rankedIds = ranked.map((row) => row.id);
+      if (!rankedIds.length) return [];
+    }
+
     const packages = await this.prisma.package.findMany({
       where: {
         status: 'PUBLISHED',
         deletedAt: null,
+        ...(rankedIds ? { id: { in: rankedIds } } : {}),
         ...(query.partnerId ? { listing: { partnerId: query.partnerId } } : {}),
         ...(and.length ? { AND: and } : {}),
       },
       include: PACKAGE_INCLUDE,
       orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
     });
-    return packages.map((pkg) => this.formatPackage(pkg));
+    const formatted = packages.map((pkg) => this.formatPackage(pkg));
+    if (!rankedIds) return formatted;
+    const byId = new Map(formatted.map((pkg) => [pkg.id, pkg]));
+    return rankedIds
+      .map((id) => byId.get(id))
+      .filter((pkg): pkg is (typeof formatted)[number] => Boolean(pkg));
   }
 
   private formatPackage(pkg: any) {
