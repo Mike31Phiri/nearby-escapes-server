@@ -1,21 +1,30 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ListingType, Prisma } from '@prisma/client';
+import { ListingsService } from '../listings/listings.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SearchQueryDto } from './dto/search-query.dto';
 
+const PARTNER_SELECT = {
+  id: true,
+  userId: true,
+  businessName: true,
+  email: true,
+  phone: true,
+  status: true,
+} as const;
+
 const LISTING_INCLUDE = {
-  partner: { include: { user: true } },
+  partner: { select: PARTNER_SELECT },
   stay: { include: { roomTypes: true, rateTypes: true } },
   escape: { include: { slots: true, rateTypes: true } },
   transport: {
     include: { transportType: true, vehicleType: true, rateTypes: true },
   },
+  _count: { select: { reviews: true, bookings: true } },
 } as const;
 
 const PACKAGE_INCLUDE = {
-  listing: { include: { partner: { include: { user: true } } } },
-  packageTypes: { include: { inventory: true } },
-  inclusions: { orderBy: { sortOrder: 'asc' } },
+  inclusions: { orderBy: { sortOrder: 'asc' as const }, include: { property: true } },
 } as const;
 
 interface DateRange {
@@ -25,7 +34,10 @@ interface DateRange {
 
 @Injectable()
 export class SearchService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly listings: ListingsService,
+  ) {}
 
   async search(query: SearchQueryDto) {
     if (query.type === 'PACKAGE') return this.searchPackages(query);
@@ -45,11 +57,12 @@ export class SearchService {
 
     // No text and no city: plain list, newest first.
     if (!text && !city) {
-      return this.prisma.listing.findMany({
+      const listings = await this.prisma.listing.findMany({
         where: baseWhere,
         include: LISTING_INCLUDE,
         orderBy: { createdAt: 'desc' },
       });
+      return listings.map((listing) => this.listings.formatListing(listing));
     }
 
     // Any text or city search uses the generated searchVector (full text)
@@ -117,7 +130,8 @@ export class SearchService {
       .map((row) => byId.get(row.id))
       .filter((listing): listing is (typeof listings)[number] =>
         Boolean(listing),
-      );
+      )
+      .map((listing) => this.listings.formatListing(listing));
   }
 
   async discover(query: SearchQueryDto) {
@@ -340,7 +354,7 @@ export class SearchService {
       });
     }
 
-    return this.prisma.package.findMany({
+    const packages = await this.prisma.package.findMany({
       where: {
         status: 'PUBLISHED',
         deletedAt: null,
@@ -350,6 +364,40 @@ export class SearchService {
       include: PACKAGE_INCLUDE,
       orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
     });
+    return packages.map((pkg) => this.formatPackage(pkg));
+  }
+
+  private formatPackage(pkg: any) {
+    return {
+      id: pkg.id,
+      slug: pkg.slug,
+      title: pkg.title,
+      description: pkg.description,
+      overview: pkg.overview,
+      imageUrl: pkg.imageUrl,
+      pricePerGuestNgwee: pkg.pricePerGuest,
+      currency: pkg.currency,
+      publishedAt: pkg.publishedAt,
+      inclusions: (pkg.inclusions || []).map((inclusion: any) => ({
+        id: inclusion.id,
+        type: inclusion.type.toLowerCase(),
+        title: inclusion.title,
+        details: inclusion.details,
+        dayOffset: inclusion.dayOffset,
+        nights: inclusion.nights,
+        units: inclusion.type === 'STAY' ? inclusion.units : undefined,
+        property: inclusion.property
+          ? {
+              id: inclusion.property.id,
+              name: inclusion.property.title,
+              description: '',
+              location: inclusion.property.city,
+              type: inclusion.property.type.toLowerCase(),
+              coverImage: null,
+            }
+          : null,
+      })),
+    };
   }
 
   // ─────────────────────────────────────────────
