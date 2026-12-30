@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { ListingType, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { SearchQueryDto } from './dto/search-query.dto';
 
@@ -12,23 +12,41 @@ const LISTING_INCLUDE = {
   },
 } as const;
 
+const PACKAGE_INCLUDE = {
+  listing: { include: { partner: { include: { user: true } } } },
+  packageTypes: { include: { inventory: true } },
+  inclusions: { orderBy: { sortOrder: 'asc' } },
+} as const;
+
+interface DateRange {
+  start?: Date;
+  end?: Date;
+}
+
 @Injectable()
 export class SearchService {
   constructor(private readonly prisma: PrismaService) {}
 
   async search(query: SearchQueryDto) {
-    const q = query.q?.trim();
-    const city = query.city?.trim();
-    const filter: Prisma.ListingWhereInput = {
+    if (query.type === 'PACKAGE') return this.searchPackages(query);
+
+    const text = query.q?.trim() || query.to?.trim() || undefined;
+    const city = query.city?.trim() || undefined;
+    const type = query.type as ListingType | undefined;
+    const range = this.dateRange(query);
+    const filters = this.listingFilters(query, type, range);
+
+    const baseWhere: Prisma.ListingWhereInput = {
       status: 'ACTIVE',
-      ...(query.type ? { type: query.type as any } : {}),
+      ...(type ? { type } : {}),
       ...(query.partnerId ? { partnerId: query.partnerId } : {}),
+      ...(filters.length ? { AND: filters } : {}),
     };
 
     // No text and no city: plain list, newest first.
-    if (!q && !city) {
+    if (!text && !city) {
       return this.prisma.listing.findMany({
-        where: filter,
+        where: baseWhere,
         include: LISTING_INCLUDE,
         orderBy: { createdAt: 'desc' },
       });
@@ -36,15 +54,25 @@ export class SearchService {
 
     // Any text or city search uses the generated searchVector (full text)
     // and the pg_trgm GIN indexes (fuzzy and substring match).
-    const qLike = q ? `%${q}%` : null;
+    const qLike = text ? `%${text}%` : null;
     const cityLike = city ? `%${city}%` : null;
-    const textMatch = q
+    const textMatch = text
       ? Prisma.sql`AND (
-          l."searchVector" @@ plainto_tsquery('simple', ${q})
+          l."searchVector" @@ plainto_tsquery('simple', ${text})
           OR l.title ILIKE ${qLike}
           OR l.city ILIKE ${qLike}
-          OR l.title % ${q}
-          OR l.city % ${q}
+          OR l.title % ${text}
+          OR l.city % ${text}
+          OR EXISTS (
+            SELECT 1 FROM "Transport" t
+            WHERE t."listingId" = l.id
+              AND (
+                t."originName" ILIKE ${qLike}
+                OR t."destinationName" ILIKE ${qLike}
+                OR t."originName" % ${text}
+                OR t."destinationName" % ${text}
+              )
+          )
         )`
       : Prisma.empty;
     const cityMatch = city
@@ -53,12 +81,12 @@ export class SearchService {
           OR l.city % ${city}
         )`
       : Prisma.empty;
-    const rank = q
+    const rank = text
       ? Prisma.sql`
-          ts_rank(l."searchVector", plainto_tsquery('simple', ${q})) DESC,
+          ts_rank(l."searchVector", plainto_tsquery('simple', ${text})) DESC,
           GREATEST(
-            similarity(l.title, ${q}),
-            similarity(l.city, ${q})
+            similarity(l.title, ${text}),
+            similarity(l.city, ${text})
           ) DESC`
       : Prisma.sql`similarity(l.city, ${city}) DESC`;
 
@@ -67,7 +95,7 @@ export class SearchService {
         SELECT l.id
         FROM "listings" l
         WHERE l.status = 'ACTIVE'
-          ${query.type ? Prisma.sql`AND l.type = ${query.type}::"ListingType"` : Prisma.empty}
+          ${type ? Prisma.sql`AND l.type = ${type}::"ListingType"` : Prisma.empty}
           ${query.partnerId ? Prisma.sql`AND l."partnerId" = ${query.partnerId}` : Prisma.empty}
           ${cityMatch}
           ${textMatch}
@@ -81,7 +109,7 @@ export class SearchService {
     if (!ranked.length) return [];
 
     const listings = await this.prisma.listing.findMany({
-      where: { id: { in: ranked.map((row) => row.id) } },
+      where: { ...baseWhere, id: { in: ranked.map((row) => row.id) } },
       include: LISTING_INCLUDE,
     });
     const byId = new Map(listings.map((listing) => [listing.id, listing]));
@@ -101,5 +129,273 @@ export class SearchService {
       include: { vehicleTypes: true },
       orderBy: { name: 'asc' },
     });
+  }
+
+  // ─────────────────────────────────────────────
+  // STRUCTURED FILTERS
+  // ─────────────────────────────────────────────
+
+  private listingFilters(
+    query: SearchQueryDto,
+    type: ListingType | undefined,
+    range: DateRange,
+  ): Prisma.ListingWhereInput[] {
+    const price = this.priceRange(query);
+    const stay = this.stayFilter(query, price, range);
+    const escape = this.escapeFilter(query, price, range);
+    const transport = this.transportFilter(query, price, range);
+
+    if (type === 'STAY') return stay ? [{ stay }] : [];
+    if (type === 'ESCAPE') return escape ? [{ escape }] : [];
+    if (type === 'TRANSPORT') return transport ? [{ transport }] : [];
+
+    // No category: a listing matches if any non-empty type filter matches.
+    const or: Prisma.ListingWhereInput[] = [];
+    if (stay) or.push({ stay });
+    if (escape) or.push({ escape });
+    if (transport) or.push({ transport });
+    if (or.length === 0) return [];
+    return [or.length === 1 ? or[0] : { OR: or }];
+  }
+
+  private stayFilter(
+    query: SearchQueryDto,
+    price: Prisma.IntFilter | undefined,
+    range: DateRange,
+  ): Prisma.StayWhereInput | null {
+    const stay: Prisma.StayWhereInput = {};
+    const room: Prisma.RoomTypeWhereInput = {};
+    if (query.roomType) {
+      room.name = { contains: query.roomType, mode: 'insensitive' };
+    }
+    if (query.guests !== undefined) {
+      room.maxGuests = { gte: query.guests };
+    }
+    if (Object.keys(room).length > 0) {
+      stay.roomTypes = { some: room };
+    }
+    if (price) {
+      stay.OR = [
+        { roomTypes: { some: { baseRate: price } } },
+        { rateTypes: { some: { baseRate: price } } },
+      ];
+    }
+    if (range.start) {
+      stay.inventory = {
+        some: {
+          date: { gte: range.start, ...(range.end ? { lte: range.end } : {}) },
+          availableUnits: { gt: 0 },
+        },
+      };
+    }
+    return Object.keys(stay).length > 0 ? stay : null;
+  }
+
+  private escapeFilter(
+    query: SearchQueryDto,
+    price: Prisma.IntFilter | undefined,
+    range: DateRange,
+  ): Prisma.EscapeWhereInput | null {
+    const escape: Prisma.EscapeWhereInput = {};
+    if (query.guests !== undefined) {
+      escape.slots = { some: { maxSpots: { gte: query.guests } } };
+    }
+    if (price) {
+      escape.rateTypes = { some: { baseRate: price } };
+    }
+    if (range.start) {
+      escape.inventory = {
+        some: {
+          date: { gte: range.start, ...(range.end ? { lte: range.end } : {}) },
+          availableSpots: { gt: 0 },
+        },
+      };
+    }
+    return Object.keys(escape).length > 0 ? escape : null;
+  }
+
+  private transportFilter(
+    query: SearchQueryDto,
+    price: Prisma.IntFilter | undefined,
+    range: DateRange,
+  ): Prisma.TransportWhereInput | null {
+    const and: Prisma.TransportWhereInput[] = [];
+    if (query.origin) {
+      and.push({ originName: { contains: query.origin, mode: 'insensitive' } });
+    }
+    if (query.destination) {
+      and.push({
+        destinationName: { contains: query.destination, mode: 'insensitive' },
+      });
+    }
+    if (query.transportType) {
+      and.push({
+        OR: [
+          { transportTypeId: query.transportType },
+          {
+            transportType: {
+              name: { equals: query.transportType, mode: 'insensitive' },
+            },
+          },
+        ],
+      });
+    }
+    if (query.vehicleType) {
+      and.push({
+        OR: [
+          { vehicleTypeId: query.vehicleType },
+          {
+            vehicleType: {
+              name: { equals: query.vehicleType, mode: 'insensitive' },
+            },
+          },
+        ],
+      });
+    }
+    if (price) {
+      and.push({ rateTypes: { some: { baseRate: price } } });
+    }
+    if (query.guests !== undefined) {
+      and.push({ vehicleType: { seatCapacity: { gte: query.guests } } });
+    }
+    if (range.start) {
+      const end = range.end
+        ? new Date(range.end.getTime() + 24 * 60 * 60 * 1000)
+        : undefined;
+      and.push({
+        inventory: {
+          some: {
+            departureDatetime: {
+              gte: range.start,
+              ...(end ? { lt: end } : {}),
+            },
+            availableSeats: {
+              gt: 0,
+              ...(query.guests !== undefined ? { gte: query.guests } : {}),
+            },
+          },
+        },
+      });
+    }
+    return and.length > 0 ? { AND: and } : null;
+  }
+
+  // ─────────────────────────────────────────────
+  // PACKAGES
+  // ─────────────────────────────────────────────
+
+  private async searchPackages(query: SearchQueryDto) {
+    const text = query.q?.trim() || query.to?.trim() || undefined;
+    const city = query.city?.trim() || undefined;
+    const range = this.dateRange(query);
+    const price = this.priceRange(query);
+    const and: Prisma.PackageWhereInput[] = [];
+
+    if (city) {
+      and.push({
+        listing: { city: { contains: city, mode: 'insensitive' } },
+      });
+    }
+    if (text) {
+      and.push({
+        OR: [
+          { title: { contains: text, mode: 'insensitive' } },
+          { description: { contains: text, mode: 'insensitive' } },
+          { listing: { title: { contains: text, mode: 'insensitive' } } },
+          { listing: { city: { contains: text, mode: 'insensitive' } } },
+        ],
+      });
+    }
+    if (price) {
+      and.push({ pricePerGuest: price });
+    }
+    if (query.guests !== undefined) {
+      and.push({
+        packageTypes: {
+          some: {
+            inventory: { some: { quantity: { gte: query.guests } } },
+          },
+        },
+      });
+    }
+    if (range.start) {
+      and.push({
+        packageTypes: {
+          some: {
+            inventory: {
+              some: {
+                OR: [
+                  { date: null },
+                  {
+                    date: {
+                      gte: range.start,
+                      ...(range.end ? { lte: range.end } : {}),
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+    }
+
+    return this.prisma.package.findMany({
+      where: {
+        status: 'PUBLISHED',
+        deletedAt: null,
+        ...(query.partnerId ? { listing: { partnerId: query.partnerId } } : {}),
+        ...(and.length ? { AND: and } : {}),
+      },
+      include: PACKAGE_INCLUDE,
+      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  // ─────────────────────────────────────────────
+  // HELPERS
+  // ─────────────────────────────────────────────
+
+  private priceRange(query: SearchQueryDto): Prisma.IntFilter | undefined {
+    if (query.minPrice === undefined && query.maxPrice === undefined) {
+      return undefined;
+    }
+    const price: Prisma.IntFilter = {};
+    if (query.minPrice !== undefined) price.gte = query.minPrice;
+    if (query.maxPrice !== undefined) price.lte = query.maxPrice;
+    return price;
+  }
+
+  private dateRange(query: SearchQueryDto): DateRange {
+    const raw = query.dates?.trim() || query.date?.trim();
+    if (!raw) return {};
+    const parts = raw
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (parts.length === 0 || parts.length > 2) {
+      throw new BadRequestException(
+        'dates must be YYYY-MM-DD or YYYY-MM-DD,YYYY-MM-DD.',
+      );
+    }
+    const start = this.parseDate(parts[0]);
+    const end = parts[1] ? this.parseDate(parts[1]) : undefined;
+    if (end && end.getTime() < start.getTime()) {
+      throw new BadRequestException(
+        'The end date must be on or after the start date.',
+      );
+    }
+    return { start, end };
+  }
+
+  private parseDate(value: string): Date {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      throw new BadRequestException('Invalid date. Use YYYY-MM-DD.');
+    }
+    const date = new Date(`${value}T00:00:00.000Z`);
+    if (Number.isNaN(date.getTime())) {
+      throw new BadRequestException('Invalid date. Use YYYY-MM-DD.');
+    }
+    return date;
   }
 }
