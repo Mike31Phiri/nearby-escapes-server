@@ -10,23 +10,11 @@ export class GuestSearchController {
   constructor(private readonly search: SearchService) {}
 
   @Public()
-  @Get()
-  @ApiOperation({ summary: 'Search active listings' })
-  searchListings(@Query() query: SearchQueryDto) {
-    return this.search.search(query);
+  @Post()
+  @ApiOperation({ summary: 'Search listings' })
+  @ApiBody({ type: SearchDTO })
+  search(@Body() data: SearchDTO) {
+    return this.searchService.search(data);
   }
 
-  @Public()
-  @Get('discover')
-  @ApiOperation({ summary: 'Discover active listings by type and city' })
-  discover(@Query() query: SearchQueryDto) {
-    return this.search.discover(query);
-  }
-
-  @Public()
-  @Get('transport-types')
-  @ApiOperation({ summary: 'List transport types and vehicle types' })
-  transportTypes() {
-    return this.search.getTransportTypes();
-  }
 }
