@@ -28,16 +28,52 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/search/stays?q=&city=&guests=&minPrice=&maxPrice=&dates=&roomType=",
-              "host": ["{{baseUrl}}"],
-              "path": ["search", "stays"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search",
+                "stays"
+              ],
               "query": [
-                { "key": "q", "value": "", "description": "Required text: title or city" },
-                { "key": "city", "value": "", "disabled": true },
-                { "key": "guests", "value": "", "disabled": true },
-                { "key": "minPrice", "value": "", "disabled": true, "description": "Ngwee" },
-                { "key": "maxPrice", "value": "", "disabled": true, "description": "Ngwee" },
-                { "key": "dates", "value": "", "disabled": true, "description": "YYYY-MM-DD or YYYY-MM-DD,YYYY-MM-DD" },
-                { "key": "roomType", "value": "", "disabled": true }
+                {
+                  "key": "q",
+                  "value": "",
+                  "description": "Required text: title or city"
+                },
+                {
+                  "key": "city",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "guests",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "minPrice",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Ngwee"
+                },
+                {
+                  "key": "maxPrice",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Ngwee"
+                },
+                {
+                  "key": "dates",
+                  "value": "",
+                  "disabled": true,
+                  "description": "YYYY-MM-DD or YYYY-MM-DD,YYYY-MM-DD"
+                },
+                {
+                  "key": "roomType",
+                  "value": "",
+                  "disabled": true
+                }
               ]
             }
           }
@@ -61,15 +97,46 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/search/escapes?q=&city=&guests=&minPrice=&maxPrice=&dates=",
-              "host": ["{{baseUrl}}"],
-              "path": ["search", "escapes"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search",
+                "escapes"
+              ],
               "query": [
-                { "key": "q", "value": "", "description": "Required text: title or city" },
-                { "key": "city", "value": "", "disabled": true },
-                { "key": "guests", "value": "", "disabled": true },
-                { "key": "minPrice", "value": "", "disabled": true, "description": "Ngwee" },
-                { "key": "maxPrice", "value": "", "disabled": true, "description": "Ngwee" },
-                { "key": "dates", "value": "", "disabled": true }
+                {
+                  "key": "q",
+                  "value": "",
+                  "description": "Required text: title or city"
+                },
+                {
+                  "key": "city",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "guests",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "minPrice",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Ngwee"
+                },
+                {
+                  "key": "maxPrice",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Ngwee"
+                },
+                {
+                  "key": "dates",
+                  "value": "",
+                  "disabled": true
+                }
               ]
             }
           }
@@ -93,18 +160,64 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/search/transport?q=&origin=&destination=&transportType=&vehicleType=&guests=&minPrice=&maxPrice=&dates=",
-              "host": ["{{baseUrl}}"],
-              "path": ["search", "transport"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search",
+                "transport"
+              ],
               "query": [
-                { "key": "q", "value": "", "description": "Required text: route, title or city" },
-                { "key": "origin", "value": "", "disabled": true },
-                { "key": "destination", "value": "", "disabled": true },
-                { "key": "transportType", "value": "", "disabled": true, "description": "Name or id" },
-                { "key": "vehicleType", "value": "", "disabled": true, "description": "Name or id" },
-                { "key": "guests", "value": "", "disabled": true, "description": "Minimum seats" },
-                { "key": "minPrice", "value": "", "disabled": true, "description": "Ngwee" },
-                { "key": "maxPrice", "value": "", "disabled": true, "description": "Ngwee" },
-                { "key": "dates", "value": "", "disabled": true }
+                {
+                  "key": "q",
+                  "value": "",
+                  "description": "Required text: route, title or city"
+                },
+                {
+                  "key": "origin",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "destination",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "transportType",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Name or id"
+                },
+                {
+                  "key": "vehicleType",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Name or id"
+                },
+                {
+                  "key": "guests",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Minimum seats"
+                },
+                {
+                  "key": "minPrice",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Ngwee"
+                },
+                {
+                  "key": "maxPrice",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Ngwee"
+                },
+                {
+                  "key": "dates",
+                  "value": "",
+                  "disabled": true
+                }
               ]
             }
           }
@@ -128,15 +241,46 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/search/packages?q=&city=&guests=&minPrice=&maxPrice=&dates=",
-              "host": ["{{baseUrl}}"],
-              "path": ["search", "packages"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search",
+                "packages"
+              ],
               "query": [
-                { "key": "q", "value": "", "description": "Required text: title, description, listing title or city" },
-                { "key": "city", "value": "", "disabled": true },
-                { "key": "guests", "value": "", "disabled": true },
-                { "key": "minPrice", "value": "", "disabled": true, "description": "Ngwee" },
-                { "key": "maxPrice", "value": "", "disabled": true, "description": "Ngwee" },
-                { "key": "dates", "value": "", "disabled": true }
+                {
+                  "key": "q",
+                  "value": "",
+                  "description": "Required text: title, description, listing title or city"
+                },
+                {
+                  "key": "city",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "guests",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "minPrice",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Ngwee"
+                },
+                {
+                  "key": "maxPrice",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Ngwee"
+                },
+                {
+                  "key": "dates",
+                  "value": "",
+                  "disabled": true
+                }
               ]
             }
           }
@@ -159,16 +303,48 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/search?q=&type=STAY",
-              "host": ["{{baseUrl}}"],
-              "path": ["search"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search"
+              ],
               "query": [
-                { "key": "q", "value": "", "description": "Required text" },
-                { "key": "type", "value": "STAY", "description": "Required: STAY, ESCAPE, TRANSPORT or PACKAGE" },
-                { "key": "city", "value": "", "disabled": true },
-                { "key": "guests", "value": "", "disabled": true },
-                { "key": "minPrice", "value": "", "disabled": true },
-                { "key": "maxPrice", "value": "", "disabled": true },
-                { "key": "dates", "value": "", "disabled": true }
+                {
+                  "key": "q",
+                  "value": "",
+                  "description": "Required text"
+                },
+                {
+                  "key": "type",
+                  "value": "STAY",
+                  "description": "Required: STAY, ESCAPE, TRANSPORT or PACKAGE"
+                },
+                {
+                  "key": "city",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "guests",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "minPrice",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "maxPrice",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "dates",
+                  "value": "",
+                  "disabled": true
+                }
               ]
             }
           }
@@ -189,67 +365,24 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"type\": \"STAY\",\n  \"text\": \"lusaka\",\n  \"filters\": {\n    \"city\": \"Lusaka\",\n    \"guests\": 2,\n    \"minPrice\": 0,\n    \"maxPrice\": 500000\n  },\n  \"page\": 1,\n  \"limit\": 20\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/search",
-              "host": ["{{baseUrl}}"],
-              "path": ["search"]
-            }
-          }
-        },
-        {
-          "name": "Discover listings",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/search/discover?q=&type=STAY",
-              "host": ["{{baseUrl}}"],
-              "path": ["search", "discover"],
-              "query": [
-                { "key": "q", "value": "" },
-                { "key": "type", "value": "STAY" },
-                { "key": "city", "value": "", "disabled": true }
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search"
               ]
-            }
-          }
-        },
-        {
-          "name": "Transport types",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
-                  "pm.test('returns a list', function () { pm.expect(pm.response.json()).to.be.an('array'); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/search/transport-types",
-              "host": ["{{baseUrl}}"],
-              "path": ["search", "transport-types"]
             }
           }
         }
@@ -275,8 +408,15 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{guestToken}}", "disabled": true }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}",
+                "disabled": true
+              }
             ],
             "body": {
               "mode": "raw",
@@ -284,8 +424,12 @@
             },
             "url": {
               "raw": "{{baseUrl}}/bookings",
-              "host": ["{{baseUrl}}"],
-              "path": ["bookings"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings"
+              ]
             }
           }
         },
@@ -305,15 +449,35 @@
           ],
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{guestToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/bookings?page=1&limit=20",
-              "host": ["{{baseUrl}}"],
-              "path": ["bookings"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings"
+              ],
               "query": [
-                { "key": "page", "value": "1" },
-                { "key": "limit", "value": "20" },
-                { "key": "category", "value": "", "disabled": true, "description": "upcoming, active, recent or cancelled" }
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "category",
+                  "value": "",
+                  "disabled": true,
+                  "description": "upcoming, active, recent or cancelled"
+                }
               ]
             }
           }
@@ -333,11 +497,21 @@
           ],
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{guestToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/bookings/grouped",
-              "host": ["{{baseUrl}}"],
-              "path": ["bookings", "grouped"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings",
+                "grouped"
+              ]
             }
           }
         },
@@ -356,11 +530,21 @@
           ],
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{guestToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/bookings/{{bookingId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["bookings", "{{bookingId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings",
+                "{{bookingId}}"
+              ]
             }
           }
         },
@@ -379,11 +563,22 @@
           ],
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{guestToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/bookings/{{bookingId}}/receipt",
-              "host": ["{{baseUrl}}"],
-              "path": ["bookings", "{{bookingId}}", "receipt"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings",
+                "{{bookingId}}",
+                "receipt"
+              ]
             }
           }
         },
@@ -391,15 +586,25 @@
           "name": "Update hold details",
           "request": {
             "method": "PATCH",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"customerName\": \"Test Guest\",\n  \"customerPhone\": \"+260971234567\",\n  \"customerEmail\": \"guest@example.com\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/bookings/{{bookingId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["bookings", "{{bookingId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings",
+                "{{bookingId}}"
+              ]
             }
           }
         },
@@ -408,8 +613,14 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{guestToken}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -417,8 +628,14 @@
             },
             "url": {
               "raw": "{{baseUrl}}/bookings/{{bookingId}}/cancel",
-              "host": ["{{baseUrl}}"],
-              "path": ["bookings", "{{bookingId}}", "cancel"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings",
+                "{{bookingId}}",
+                "cancel"
+              ]
             }
           }
         },
@@ -426,11 +643,22 @@
           "name": "Release own hold",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Authorization", "value": "Bearer {{guestToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/bookings/{{bookingId}}/release",
-              "host": ["{{baseUrl}}"],
-              "path": ["bookings", "{{bookingId}}", "release"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings",
+                "{{bookingId}}",
+                "release"
+              ]
             }
           }
         },
@@ -451,8 +679,15 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{guestToken}}", "disabled": true }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}",
+                "disabled": true
+              }
             ],
             "body": {
               "mode": "raw",
@@ -460,8 +695,14 @@
             },
             "url": {
               "raw": "{{baseUrl}}/packages/{{packageId}}/book",
-              "host": ["{{baseUrl}}"],
-              "path": ["packages", "{{packageId}}", "book"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "packages",
+                "{{packageId}}",
+                "book"
+              ]
             }
           }
         },
@@ -480,11 +721,22 @@
           ],
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{guestToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/packages/bookings/{{packageBookingRef}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["packages", "bookings", "{{packageBookingRef}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "packages",
+                "bookings",
+                "{{packageBookingRef}}"
+              ]
             }
           }
         }
@@ -509,11 +761,21 @@
           ],
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{hostToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/host/bookings",
-              "host": ["{{baseUrl}}"],
-              "path": ["host", "bookings"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "bookings"
+              ]
             }
           }
         },
@@ -533,11 +795,22 @@
           ],
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{hostToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/host/bookings/all",
-              "host": ["{{baseUrl}}"],
-              "path": ["host", "bookings", "all"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "bookings",
+                "all"
+              ]
             }
           }
         },
@@ -556,11 +829,22 @@
           ],
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{hostToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/host/bookings/{{bookingId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["host", "bookings", "{{bookingId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "bookings",
+                "{{bookingId}}"
+              ]
             }
           }
         },
@@ -580,8 +864,14 @@
           "request": {
             "method": "PATCH",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{hostToken}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -589,8 +879,14 @@
             },
             "url": {
               "raw": "{{baseUrl}}/host/bookings/{{bookingId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["host", "bookings", "{{bookingId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "bookings",
+                "{{bookingId}}"
+              ]
             }
           }
         },
@@ -599,8 +895,14 @@
           "request": {
             "method": "PATCH",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{hostToken}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -608,8 +910,15 @@
             },
             "url": {
               "raw": "{{baseUrl}}/host/bookings/{{bookingId}}/status",
-              "host": ["{{baseUrl}}"],
-              "path": ["host", "bookings", "{{bookingId}}", "status"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "bookings",
+                "{{bookingId}}",
+                "status"
+              ]
             }
           }
         },
@@ -617,11 +926,23 @@
           "name": "Check in",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Authorization", "value": "Bearer {{hostToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/host/bookings/{{bookingId}}/check-in",
-              "host": ["{{baseUrl}}"],
-              "path": ["host", "bookings", "{{bookingId}}", "check-in"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "bookings",
+                "{{bookingId}}",
+                "check-in"
+              ]
             }
           }
         },
@@ -629,11 +950,23 @@
           "name": "Check out",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Authorization", "value": "Bearer {{hostToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/host/bookings/{{bookingId}}/check-out",
-              "host": ["{{baseUrl}}"],
-              "path": ["host", "bookings", "{{bookingId}}", "check-out"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "bookings",
+                "{{bookingId}}",
+                "check-out"
+              ]
             }
           }
         },
@@ -642,8 +975,14 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{hostToken}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -651,8 +990,15 @@
             },
             "url": {
               "raw": "{{baseUrl}}/host/bookings/{{bookingId}}/cancel",
-              "host": ["{{baseUrl}}"],
-              "path": ["host", "bookings", "{{bookingId}}", "cancel"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "bookings",
+                "{{bookingId}}",
+                "cancel"
+              ]
             }
           }
         }
@@ -676,11 +1022,21 @@
           ],
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/admin/bookings",
-              "host": ["{{baseUrl}}"],
-              "path": ["admin", "bookings"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "bookings"
+              ]
             }
           }
         },
@@ -688,11 +1044,22 @@
           "name": "Get booking by id",
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/admin/bookings/{{bookingId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["admin", "bookings", "{{bookingId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "bookings",
+                "{{bookingId}}"
+              ]
             }
           }
         },
@@ -701,8 +1068,14 @@
           "request": {
             "method": "PATCH",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -710,8 +1083,14 @@
             },
             "url": {
               "raw": "{{baseUrl}}/admin/bookings/{{bookingId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["admin", "bookings", "{{bookingId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "bookings",
+                "{{bookingId}}"
+              ]
             }
           }
         },
@@ -720,8 +1099,14 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -729,8 +1114,15 @@
             },
             "url": {
               "raw": "{{baseUrl}}/admin/bookings/{{bookingId}}/cancel",
-              "host": ["{{baseUrl}}"],
-              "path": ["admin", "bookings", "{{bookingId}}", "cancel"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "bookings",
+                "{{bookingId}}",
+                "cancel"
+              ]
             }
           }
         },
@@ -738,11 +1130,22 @@
           "name": "Soft delete booking",
           "request": {
             "method": "DELETE",
-            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/admin/bookings/{{bookingId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["admin", "bookings", "{{bookingId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "bookings",
+                "{{bookingId}}"
+              ]
             }
           }
         }
@@ -750,13 +1153,37 @@
     }
   ],
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:3000/api" },
-    { "key": "guestToken", "value": "" },
-    { "key": "hostToken", "value": "" },
-    { "key": "adminToken", "value": "" },
-    { "key": "listingId", "value": "" },
-    { "key": "packageId", "value": "" },
-    { "key": "bookingId", "value": "" },
-    { "key": "packageBookingRef", "value": "" }
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000/api"
+    },
+    {
+      "key": "guestToken",
+      "value": ""
+    },
+    {
+      "key": "hostToken",
+      "value": ""
+    },
+    {
+      "key": "adminToken",
+      "value": ""
+    },
+    {
+      "key": "listingId",
+      "value": ""
+    },
+    {
+      "key": "packageId",
+      "value": ""
+    },
+    {
+      "key": "bookingId",
+      "value": ""
+    },
+    {
+      "key": "packageBookingRef",
+      "value": ""
+    }
   ]
 }

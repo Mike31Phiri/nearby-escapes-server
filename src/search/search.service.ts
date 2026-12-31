@@ -205,17 +205,6 @@ export class SearchService {
       .map((listing) => this.listings.formatListing(listing));
   }
 
-  async discover(query: SearchQueryDto) {
-    return this.searchListings(query);
-  }
-
-  getTransportTypes() {
-    return this.prisma.transportType.findMany({
-      include: { vehicleTypes: true },
-      orderBy: { name: 'asc' },
-    });
-  }
-
   // ─────────────────────────────────────────────
   // STRUCTURED FILTERS
   // ─────────────────────────────────────────────

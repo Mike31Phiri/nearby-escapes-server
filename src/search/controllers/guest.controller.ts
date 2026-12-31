@@ -72,19 +72,4 @@ export class GuestSearchController {
     return this.searchService.searchPackages(query);
   }
 
-  @Public()
-  @Version(['1', VERSION_NEUTRAL])
-  @Get('discover')
-  @ApiOperation({ summary: 'Discover active listings by type and city' })
-  discover(@Query() query: SearchQueryDto) {
-    return this.searchService.discover(query);
-  }
-
-  @Public()
-  @Version(['1', VERSION_NEUTRAL])
-  @Get('transport-types')
-  @ApiOperation({ summary: 'List transport types and vehicle types' })
-  transportTypes() {
-    return this.searchService.getTransportTypes();
-  }
 }
