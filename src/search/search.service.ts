@@ -2,7 +2,13 @@
 import { ListingType, Prisma } from '@prisma/client';
 import { ListingsService } from '../listings/listings.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { SearchQueryDto } from './dto/search-query.dto';
+import {
+  EscapeSearchDto,
+  PackageSearchDto,
+  SearchQueryDto,
+  StaySearchDto,
+  TransportSearchDto,
+} from './dto/search-query.dto';
 import { SearchDTO } from './dto/search.dto';
 
 const PARTNER_SELECT = {
@@ -49,13 +55,7 @@ export class SearchService {
   }
 
   private async searchByDto(data: SearchDTO) {
-    const {
-      type,
-      text,
-      filters = {},
-      page = 1,
-      limit = 20,
-    } = data;
+    const { type, text, filters = {}, page = 1, limit = 20 } = data;
 
     if (!Object.values(ListingType).includes(type)) {
       throw new BadRequestException('Valid listing type is required');
@@ -65,113 +65,53 @@ export class SearchService {
       throw new BadRequestException('Search text is required');
     }
 
-    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
-    const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
-
-    const where: Prisma.ListingWhereInput = {
-      status: 'ACTIVE',
+    const query: SearchQueryDto = {
+      q: text.trim(),
       type,
-      ...(filters.city && {
-        city: {
-          contains: filters.city.trim(),
-          mode: 'insensitive',
-        },
-      }),
-      ...(filters.partnerId && {
-        partnerId: filters.partnerId,
-      }),
+      city: filters.city,
+      partnerId: filters.partnerId,
+      guests: filters.guests,
+      roomTypeIds: filters.roomTypeIds,
+      minPrice: filters.minPrice,
+      maxPrice: filters.maxPrice,
+      transportType: filters.transportTypeId,
+      vehicleType: filters.vehicleTypeId,
     };
 
-    if (type === ListingType.STAY) {
-      const roomTypeConditions: Prisma.RoomTypeWhereInput = {
-        ...(filters.guests && {
-          maxGuests: {
-            gte: filters.guests,
-          },
-        }),
-        ...(filters.roomTypeIds?.length && {
-          id: {
-            in: filters.roomTypeIds,
-          },
-        }),
-        ...(filters.minPrice !== undefined && {
-          baseRate: {
-            gte: filters.minPrice,
-          },
-        }),
-        ...(filters.maxPrice !== undefined && {
-          baseRate: {
-            lte: filters.maxPrice,
-          },
-        }),
-      };
-
-      where.stay = {
-        is: {
-          roomTypes: {
-            some: roomTypeConditions,
-          },
-        },
-      };
-    }
-
-    if (type === ListingType.ESCAPE) {
-      const slotConditions: Prisma.EscapeSlotWhereInput = {
-        ...(filters.guests && {
-          maxSpots: {
-            gte: filters.guests,
-          },
-        }),
-      };
-
-      where.escape = {
-        is: {
-          slots: {
-            some: slotConditions,
-          },
-        },
-      };
-    }
-
-    if (type === ListingType.TRANSPORT) {
-      where.transport = {
-        is: {
-          ...(filters.transportTypeId && {
-            transportTypeId: filters.transportTypeId,
-          }),
-          ...(filters.vehicleTypeId && {
-            vehicleTypeId: filters.vehicleTypeId,
-          }),
-        },
-      };
-    }
-
-    const [results, total] = await this.prisma.$transaction([
-      this.prisma.listing.findMany({
-        where,
-        include: LISTING_INCLUDE,
-        orderBy: {
-          createdAt: 'desc',
-        },
-        skip,
-        take,
-      }),
-      this.prisma.listing.count({ where }),
-    ]);
+    const all = await this.searchListings(query);
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+    const currentPage = Math.max(Number(page) || 1, 1);
+    const skip = (currentPage - 1) * take;
 
     return {
-      data: results,
+      data: all.slice(skip, skip + take),
       meta: {
-        total,
-        page: Math.max(Number(page) || 1, 1),
+        total: all.length,
+        page: currentPage,
         limit: take,
-        totalPages: Math.ceil(total / take),
+        totalPages: Math.ceil(all.length / take),
       },
     };
   }
 
+  searchStays(query: StaySearchDto) {
+    return this.searchListings({ ...query, type: 'STAY' });
+  }
+
+  searchEscapes(query: EscapeSearchDto) {
+    return this.searchListings({ ...query, type: 'ESCAPE' });
+  }
+
+  searchTransport(query: TransportSearchDto) {
+    return this.searchListings({ ...query, type: 'TRANSPORT' });
+  }
+
+  searchPackages(query: PackageSearchDto) {
+    return this.searchListings({ ...query, type: 'PACKAGE' });
+  }
+
   private async searchListings(query: SearchQueryDto) {
-    if (query.type === 'PACKAGE') return this.searchPackages(query);
+    if (query.type === 'PACKAGE') return this.searchPackageListings(query);
 
     const text = query.q?.trim() || query.to?.trim() || undefined;
     const city = query.city?.trim() || undefined;
@@ -265,17 +205,6 @@ export class SearchService {
       .map((listing) => this.listings.formatListing(listing));
   }
 
-  async discover(query: SearchQueryDto) {
-    return this.search(query);
-  }
-
-  getTransportTypes() {
-    return this.prisma.transportType.findMany({
-      include: { vehicleTypes: true },
-      orderBy: { name: 'asc' },
-    });
-  }
-
   // ─────────────────────────────────────────────
   // STRUCTURED FILTERS
   // ─────────────────────────────────────────────
@@ -312,6 +241,9 @@ export class SearchService {
     const room: Prisma.RoomTypeWhereInput = {};
     if (query.roomType) {
       room.name = { contains: query.roomType, mode: 'insensitive' };
+    }
+    if (query.roomTypeIds?.length) {
+      room.id = { in: query.roomTypeIds };
     }
     if (query.guests !== undefined) {
       room.maxGuests = { gte: query.guests };
@@ -429,7 +361,7 @@ export class SearchService {
   // PACKAGES
   // ─────────────────────────────────────────────
 
-  private async searchPackages(query: SearchQueryDto) {
+  private async searchPackageListings(query: SearchQueryDto) {
     const text = query.q?.trim() || query.to?.trim() || undefined;
     const city = query.city?.trim() || undefined;
     const range = this.dateRange(query);
