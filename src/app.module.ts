@@ -54,7 +54,10 @@ import { ActivityLogInterceptor } from './activity-log/activity-log.interceptor'
   ],
   providers: [
     { provide: APP_GUARD, useClass: GlobalJwtAuthGuard },
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Rate limit only in production. It can block repeated test calls in dev.
+    ...(process.env.NODE_ENV === 'production'
+      ? [{ provide: APP_GUARD, useClass: ThrottlerGuard }]
+      : []),
     { provide: APP_INTERCEPTOR, useClass: ActivityLogInterceptor },
   ],
 })

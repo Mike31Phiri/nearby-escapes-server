@@ -45,9 +45,10 @@ async function bootstrap() {
     const isUnsafeMethod = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
     const hasAuthCookie = Boolean(req.cookies?.access_token);
     const origin = req.get('origin');
-   
+
+    // Origin check is for production. Local testing tools do not send an origin.
     if (
-      process.env.NODE_ENV === 'production' && 
+      process.env.NODE_ENV === 'production' &&
       isUnsafeMethod &&
       hasAuthCookie &&
       (!origin || !allowedOrigins.has(origin))

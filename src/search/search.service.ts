@@ -3,6 +3,7 @@ import { ListingType, Prisma } from '@prisma/client';
 import { ListingsService } from '../listings/listings.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  BaseSearchDto,
   EscapeSearchDto,
   PackageSearchDto,
   StaySearchDto,
@@ -37,10 +38,6 @@ interface DateRange {
   end?: Date;
 }
 
-type SearchInput = StaySearchDto &
-  EscapeSearchDto &
-  TransportSearchDto &
-  PackageSearchDto;
 
 @Injectable()
 export class SearchService {
@@ -50,26 +47,35 @@ export class SearchService {
   ) {}
 
   searchStays(query: StaySearchDto) {
-    return this.searchListings('STAY', query);
+    const stay = this.stayFilter(query, this.dateRange(query));
+    return this.searchListings('STAY', query, stay ? [{ stay }] : []);
   }
 
   searchEscapes(query: EscapeSearchDto) {
-    return this.searchListings('ESCAPE', query);
+    const escape = this.escapeFilter(query, this.dateRange(query));
+    return this.searchListings('ESCAPE', query, escape ? [{ escape }] : []);
   }
 
   searchTransport(query: TransportSearchDto) {
-    return this.searchListings('TRANSPORT', query);
+    const transport = this.transportFilter(query, this.dateRange(query));
+    return this.searchListings(
+      'TRANSPORT',
+      query,
+      transport ? [{ transport }] : [],
+    );
   }
 
   searchPackages(query: PackageSearchDto) {
     return this.searchPackageListings(query);
   }
 
-  private async searchListings(type: ListingType, query: SearchInput) {
+  private async searchListings(
+    type: ListingType,
+    query: BaseSearchDto,
+    filters: Prisma.ListingWhereInput[],
+  ) {
     const text = query.q?.trim() || query.to?.trim() || undefined;
     const city = query.city?.trim() || undefined;
-    const range = this.dateRange(query);
-    const filters = this.listingFilters(query, type, range);
 
     const baseWhere: Prisma.ListingWhereInput = {
       status: 'ACTIVE',
@@ -161,30 +167,11 @@ export class SearchService {
   // STRUCTURED FILTERS
   // ─────────────────────────────────────────────
 
-  private listingFilters(
-    query: SearchInput,
-    type: ListingType,
-    range: DateRange,
-  ): Prisma.ListingWhereInput[] {
-    const price = this.priceRange(query);
-
-    if (type === 'STAY') {
-      const stay = this.stayFilter(query, price, range);
-      return stay ? [{ stay }] : [];
-    }
-    if (type === 'ESCAPE') {
-      const escape = this.escapeFilter(query, price, range);
-      return escape ? [{ escape }] : [];
-    }
-    const transport = this.transportFilter(query, price, range);
-    return transport ? [{ transport }] : [];
-  }
-
   private stayFilter(
-    query: SearchInput,
-    price: Prisma.IntFilter | undefined,
+    query: StaySearchDto,
     range: DateRange,
   ): Prisma.StayWhereInput | null {
+    const price = this.priceRange(query);
     const stay: Prisma.StayWhereInput = {};
     const room: Prisma.RoomTypeWhereInput = {};
     if (query.roomType) {
@@ -217,10 +204,10 @@ export class SearchService {
   }
 
   private escapeFilter(
-    query: SearchInput,
-    price: Prisma.IntFilter | undefined,
+    query: EscapeSearchDto,
     range: DateRange,
   ): Prisma.EscapeWhereInput | null {
+    const price = this.priceRange(query);
     const escape: Prisma.EscapeWhereInput = {};
     if (query.guests !== undefined) {
       escape.slots = { some: { maxSpots: { gte: query.guests } } };
@@ -240,10 +227,10 @@ export class SearchService {
   }
 
   private transportFilter(
-    query: SearchInput,
-    price: Prisma.IntFilter | undefined,
+    query: TransportSearchDto,
     range: DateRange,
   ): Prisma.TransportWhereInput | null {
+    const price = this.priceRange(query);
     const and: Prisma.TransportWhereInput[] = [];
     if (query.origin) {
       and.push({ originName: { contains: query.origin, mode: 'insensitive' } });
@@ -309,7 +296,7 @@ export class SearchService {
   // PACKAGES
   // ─────────────────────────────────────────────
 
-  private async searchPackageListings(query: SearchInput) {
+  private async searchPackageListings(query: PackageSearchDto) {
     const text = query.q?.trim() || query.to?.trim() || undefined;
     const city = query.city?.trim() || undefined;
     const range = this.dateRange(query);
@@ -453,7 +440,7 @@ export class SearchService {
   // HELPERS
   // ─────────────────────────────────────────────
 
-  private priceRange(query: SearchInput): Prisma.IntFilter | undefined {
+  private priceRange(query: BaseSearchDto): Prisma.IntFilter | undefined {
     if (query.minPrice === undefined && query.maxPrice === undefined) {
       return undefined;
     }
@@ -463,7 +450,7 @@ export class SearchService {
     return price;
   }
 
-  private dateRange(query: SearchInput): DateRange {
+  private dateRange(query: BaseSearchDto): DateRange {
     const raw = query.dates?.trim() || query.date?.trim();
     if (!raw) return {};
     const parts = raw

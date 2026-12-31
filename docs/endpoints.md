@@ -122,7 +122,9 @@ On booking routes, `:id` accepts the booking id or the booking reference.
 
 ## Search
 
-Search routes are public and answer on `/api/...` and `/api/v1/...`. `q` is required on every route. Text matches title and description (tsvector full text and pg_trgm fuzzy match), city and transport route names.
+Search routes are public and answer on `/api/...` and `/api/v1/...`. `q` is required on every route. Each route takes only the fields of its own category. The global validation pipe removes other fields. Text matches title and description (tsvector full text and pg_trgm fuzzy match), city and transport route names.
+
+In local development, the rate limiter and the request origin check are off. They run only when `NODE_ENV=production`.
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
