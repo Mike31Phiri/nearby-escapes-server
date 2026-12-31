@@ -114,21 +114,66 @@ On booking routes, `:id` accepts the booking id or the booking reference.
 | PATCH | `/listings/policies/:policyId` | Host, Admin | Update one policy. |
 | DELETE | `/listings/policies/:policyId` | Host, Admin | Delete one policy. |
 
-## Bookings
+## Search
+
+Search routes are public and answer on `/api/...` and `/api/v1/...`. `q` is required on every route. Text matches title and description (tsvector full text and pg_trgm fuzzy match), city and transport route names.
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
-| POST | `/bookings` | Public | Create a booking. |
-| GET | `/bookings` | Guest | List own bookings. Use `?as=host` for host bookings. |
-| GET | `/bookings/grouped` | Guest | Bookings grouped by state. |
+| GET | `/search` | Public | Search active listings by category. `q` and `type` are required (`STAY`, `ESCAPE`, `TRANSPORT` or `PACKAGE`). Other filters are optional: `city`, `partnerId`, `to`, `dates`, `date`, `minPrice`, `maxPrice`, `guests`, `roomType`, `transportType`, `vehicleType`, `origin`, `destination`. |
+| POST | `/search` | Public | Search with a JSON body: `type`, `text`, optional `filters` (`city`, `partnerId`, `guests`, `roomTypeIds`, `minPrice`, `maxPrice`, `transportTypeId`, `vehicleTypeId`), `page`, `limit`. Returns `{ data, meta }`. |
+| GET | `/search/stays` | Public | Search active stays. Filters: `city`, `partnerId`, `guests`, `minPrice`, `maxPrice`, `dates` or `date`, `roomType`, `roomTypeIds`. |
+| GET | `/search/escapes` | Public | Search active escapes. Filters: `city`, `partnerId`, `guests`, `minPrice`, `maxPrice`, `dates` or `date`. |
+| GET | `/search/transport` | Public | Search active transport. Filters: `origin`, `destination`, `transportType`, `vehicleType`, `guests` (minimum seats), `minPrice`, `maxPrice`, `dates` or `date`. |
+| GET | `/search/packages` | Public | Search published packages. Filters: `city`, `partnerId`, `guests`, `minPrice`, `maxPrice`, `dates` or `date`. |
+
+## Bookings
+
+`:id` accepts the booking id or the booking reference. `GET /bookings/:id` also finds a package booking by its id or reference.
+
+### Guest bookings
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/bookings` | Public | Create a booking for a listing. A guest without an account can book. |
+| GET | `/bookings` | Guest | List own bookings, including package bookings. |
+| GET | `/bookings/grouped` | Guest | Own bookings grouped by state. |
 | GET | `/bookings/:id` | Guest, Host, Admin | Booking detail. |
 | GET | `/bookings/:id/receipt` | Guest, Host, Admin | Paid booking receipt data. |
-| PATCH | `/bookings/:id` | Guest | Change details on an open 10-minute hold. Send `expectedUpdatedAt` to stop a stale write. |
+| PATCH | `/bookings/:id` | Public | Change guest details on an open 10-minute hold. Send `expectedUpdatedAt` to stop a stale write. |
 | POST | `/bookings/:id/cancel` | Guest, Host, Admin | Cancel, refund and reopen inventory. |
 | POST | `/bookings/:id/release` | Guest | Release a pending hold. |
-| POST | `/bookings/:id/check-in` | Host, Admin | Complete check-in. |
-| POST | `/bookings/:id/check-out` | Host, Admin | Complete check-out and reopen inventory. |
-| PATCH | `/bookings/:id/status` | Host | Confirm a pending booking. |
+
+### Host bookings
+
+Host routes use a host token.
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/host/bookings` | Host | List bookings on own listings. |
+| GET | `/host/bookings/all` | Host | Read every booking in the table, listings and packages. |
+| GET | `/host/bookings/:id` | Host | One booking on own listings. Also finds package bookings that include a booking on own listings. |
+| GET | `/host/bookings/:id/receipt` | Host | Paid booking receipt data. |
+| PATCH | `/host/bookings/:id` | Host | Edit a booking on own listings. Fields: `customerName`, `customerPhone`, `customerEmail`, `specialRequests`, `amount`, `refundAmount`. Package bookings take name, phone, email and amount. |
+| PATCH | `/host/bookings/:id/status` | Host | Confirm a pending booking. |
+| POST | `/host/bookings/:id/cancel` | Host | Cancel a booking. |
+| POST | `/host/bookings/:id/check-in` | Host | Complete check-in. |
+| POST | `/host/bookings/:id/check-out` | Host | Complete check-out and reopen inventory. |
+
+### Admin bookings
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/admin/bookings` | Admin | List every booking. |
+| GET | `/admin/bookings/deleted` | Admin | List soft-deleted bookings. |
+| GET | `/admin/bookings/:id` | Admin | Booking detail. |
+| GET | `/admin/bookings/:id/receipt` | Admin | Paid booking receipt data. |
+| PATCH | `/admin/bookings/:id` | Admin | Edit any booking. Same fields as the host patch. |
+| POST | `/admin/bookings/:id/cancel` | Admin | Cancel a booking. |
+| POST | `/admin/bookings/:id/check-in` | Admin | Complete check-in. |
+| POST | `/admin/bookings/:id/check-out` | Admin | Complete check-out and reopen inventory. |
+| POST | `/admin/bookings/:id/rebook` | Admin | Rebook a failed booking on a late payment. |
+| DELETE | `/admin/bookings/:id` | Admin | Soft-delete a booking. |
 
 ## Packages
 
