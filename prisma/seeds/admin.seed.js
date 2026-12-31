@@ -45,30 +45,35 @@ var adapter = new adapter_pg_1.PrismaPg({ connectionString: process.env.DATABASE
 var prisma = new client_1.PrismaClient({ adapter: adapter });
 function main() {
     return __awaiter(this, void 0, void 0, function () {
-        var existing, hashed, admin;
+        var hashed, admin;
         return __generator(this, function (_a) {
             switch (_a.label) {
-                case 0: return [4 /*yield*/, prisma.user.findUnique({ where: { email: 'mike.phiri@nearbyescapes.com' } })];
+                case 0: return [4 /*yield*/, bcrypt.hash('Mike31@nearbyescapes', 10)];
                 case 1:
-                    existing = _a.sent();
-                    if (existing) {
-                        console.log('Seed admin already exists. Skipping.');
-                        return [2 /*return*/];
-                    }
-                    return [4 /*yield*/, bcrypt.hash('Mike31@nearbyescapes', 10)];
-                case 2:
                     hashed = _a.sent();
-                    return [4 /*yield*/, prisma.user.create({
-                            data: {
-                                email: 'mike.phiri@nearbyescapes.com',
+                    return [4 /*yield*/, prisma.user.upsert({
+                            where: { email: 'admin@nearbyescapes.com' },
+                            update: {
                                 password: hashed,
-                                name: 'Mike Phiri',
+                                name: 'Admin User',
                                 role: 'ADMIN',
+                                isVerified: true,
+                                verificationStatus: 'VERIFIED',
+                                verificationCode: null,
+                                verificationCodeExpiry: null,
+                            },
+                            create: {
+                                email: 'admin@nearbyescapes.com',
+                                password: hashed,
+                                name: 'Admin User',
+                                role: 'ADMIN',
+                                isVerified: true,
+                                verificationStatus: 'VERIFIED',
                             },
                         })];
-                case 3:
+                case 2:
                     admin = _a.sent();
-                    console.log("Seed admin created: ".concat(admin.email));
+                    console.log("Seed admin ready: ".concat(admin.email));
                     return [2 /*return*/];
             }
         });

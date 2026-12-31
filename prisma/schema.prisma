@@ -39,8 +39,6 @@ model User {
   createdPolicies          Policy[]           @relation("CreatedPolicies")
   createdPolicyVersions    PolicyVersion[]    @relation("CreatedPolicyVersions")
   partner                  Partner?
-  hostApplications         HostApplication[] @relation("HostApplicationApplicant")
-  reviewedHostApplications HostApplication[] @relation("HostApplicationReviewer")
   packagesCreated          Package[]          @relation("PackageCreator")
   packageBookings          PackageBooking[]   @relation("PackageGuest")
   reviews                  Review[]
@@ -851,12 +849,6 @@ enum Role {
   HOST
   ADMIN
   SUPER_ADMIN
-}
-
-enum HostApplicationStatus {
-  PENDING
-  APPROVED
-  REJECTED
 }
 
 enum BookingType {

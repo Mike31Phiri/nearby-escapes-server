@@ -3,7 +3,9 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
-import { AuthController } from './auth.controller';
+import { GuestAuthController } from './controllers/guest.controller';
+import { HostAuthController } from './controllers/host.controller';
+import { AdminAuthController } from './controllers/admin.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { NotificationsModule } from '../notifications/notifications.module';
 
@@ -23,7 +25,11 @@ import { RolesGuard } from './guards/roles.guard';
     }),
   ],
   providers: [AuthService, JwtStrategy, RolesGuard],
-  controllers: [AuthController],
+  controllers: [
+    GuestAuthController,
+    HostAuthController,
+    AdminAuthController,
+  ],
   exports: [AuthService, JwtModule, PassportModule, RolesGuard],
 })
 export class AuthModule {}

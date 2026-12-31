@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -127,6 +128,7 @@ export class AuthService {
       token: this.signToken(
         updatedUser.id,
         updatedUser.email,
+        updatedUser.role,
         updatedUser.authTokenVersion,
       ),
       user: this.sanitize(updatedUser),
@@ -161,7 +163,7 @@ export class AuthService {
     return { message: 'A new verification code has been sent to your email.' };
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, role?: Role) {
     const user = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
@@ -169,6 +171,13 @@ export class AuthService {
 
     const valid = await bcrypt.compare(dto.password, user.password);
     if (!valid) throw new UnauthorizedException('Invalid email or password');
+    if (
+      role &&
+      user.role !== role &&
+      !(role === Role.ADMIN && user.role === Role.SUPER_ADMIN)
+    ) {
+      throw new ForbiddenException('Account role does not match this portal');
+    }
 
     if (!user.isVerified || user.verificationStatus !== 'VERIFIED') {
       throw new UnauthorizedException({
@@ -181,7 +190,7 @@ export class AuthService {
     }
 
     return {
-      token: this.signToken(user.id, user.email, user.authTokenVersion),
+      token: this.signToken(user.id, user.email, user.role, user.authTokenVersion),
       user: this.sanitize(user),
     };
   }
@@ -196,11 +205,18 @@ export class AuthService {
     return { message: 'Logged out successfully' };
   }
 
-  async forgotPassword(dto: ForgotPasswordDto) {
+  async forgotPassword(dto: ForgotPasswordDto, role?: Role) {
     const user = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
-    if (!user) return { message: 'A reset link has been sent' };
+    if (
+      !user ||
+      (role &&
+        user.role !== role &&
+        !(role === Role.ADMIN && user.role === Role.SUPER_ADMIN))
+    ) {
+      return { message: 'A reset link has been sent' };
+    }
 
     const token = randomUUID();
     const expiry = new Date(Date.now() + 1000 * 60 * 60);
@@ -263,7 +279,12 @@ export class AuthService {
     };
   }
 
-  signToken(sub: string, email: string, authTokenVersion = 0): string {
-    return this.jwt.sign({ sub, email, authTokenVersion });
+  signToken(
+    sub: string,
+    email: string,
+    role: Role,
+    authTokenVersion = 0,
+  ): string {
+    return this.jwt.sign({ sub, email, role, authTokenVersion });
   }
 }

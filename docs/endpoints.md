@@ -14,15 +14,21 @@ On booking routes, `:id` accepts the booking id or the booking reference.
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
-| POST | `/auth/register` | Public | Create a guest account. |
-| POST | `/auth/verify-email` | Public | Verification compatibility route. |
-| POST | `/auth/resend-verification` | Public | Verification compatibility route. |
-| POST | `/auth/login` | Public | Login for every role. |
+| POST | `/auth/guest/register` | Public | Create a guest account. |
+| POST | `/auth/guest/verify-email` | Public | Guest verification compatibility route. |
+| POST | `/auth/host/verify-email` | Public | Host verification compatibility route. |
+| POST | `/auth/guest/resend-verification` | Public | Guest verification compatibility route. |
+| POST | `/auth/host/resend-verification` | Public | Host verification compatibility route. |
+| POST | `/auth/guest/login` | Public | Login to the guest portal. |
+| POST | `/auth/host/login` | Public | Login to the host portal. |
+| POST | `/auth/admin/login` | Public | Login to the admin portal. |
 | POST | `/auth/logout` | Public | Clear the session. |
 | GET | `/auth/me` | Guest | Current session user. |
-| POST | `/auth/forgot-password` | Public | Send a reset link. |
+| POST | `/auth/guest/forgot-password` | Public | Send a guest reset link. |
+| POST | `/auth/host/forgot-password` | Public | Send a host reset link. |
+| POST | `/auth/admin/regain-access` | Public | Send an admin reset link. |
 | POST | `/auth/reset-password` | Public | Set a new password. |
-| POST | `/auth/host/register` | Public | Retired. Returns 410. |
+| POST | `/auth/host/register` | Public | Create a host account. |
 
 ## Users
 
@@ -274,6 +280,6 @@ Host routes use a host token.
 | `GET /payments/dpo/verify/:token` | `POST /payments/dpo/verify` |
 | `GET /reviews/listing/:id` | `GET /reviews/property/:id` |
 | `/wishlist/*` | `/saved/*` |
-| `POST /auth/host/login` | `POST /auth/login` |
-| `POST /auth/admin/login` | `POST /auth/login` |
+| `POST /auth/host/login` | `POST /auth/host/login` |
+| `POST /auth/admin/login` | `POST /auth/admin/login` |
 | `POST /bookings/:id/confirm-check-in` | `POST /bookings/:id/check-in` |

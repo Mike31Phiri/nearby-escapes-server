@@ -9,23 +9,29 @@ const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
 
 async function main() {
-  const existing = await prisma.user.findUnique({ where: { email: 'mike.phiri@nearbyescapes.com' } });
-  if (existing) {
-    console.log('Seed admin already exists. Skipping.');
-    return;
-  }
-
-  const hashed = await bcrypt.hash('Mike31@nearbyescapes', 10);
-  const admin = await prisma.user.create({
-    data: {
-      email: 'mike.phiri@nearbyescapes.com',
+  const hashed = await bcrypt.hash('mike31phiri@nearbyescapes', 10);
+  const admin = await prisma.user.upsert({
+    where: { email: 'mike31phiri@nearbyescapes.com' },
+    update: {
       password: hashed,
       name: 'Mike Phiri',
       role: 'ADMIN',
+      isVerified: true,
+      verificationStatus: 'VERIFIED',
+      verificationCode: null,
+      verificationCodeExpiry: null,
+    },
+    create: {
+      email: 'mike31phiri@nearbyescapes.com',
+      password: hashed,
+      name: 'Mike Phiri',
+      role: 'ADMIN',
+      isVerified: true,
+      verificationStatus: 'VERIFIED',
     },
   });
 
-  console.log(`Seed admin created: ${admin.email}`);
+  console.log(`Seed admin ready: ${admin.email}`);
 }
 
 main()
