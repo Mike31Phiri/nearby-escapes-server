@@ -1,22 +1,12 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Post,
-  Query,
-  VERSION_NEUTRAL,
-  Version,
-} from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, Query, VERSION_NEUTRAL, Version } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../auth/decorators/public.decorator';
 import {
   EscapeSearchDto,
   PackageSearchDto,
-  SearchQueryDto,
   StaySearchDto,
   TransportSearchDto,
 } from '../dto/search-query.dto';
-import { SearchDTO } from '../dto/search.dto';
 import { SearchService } from '../search.service';
 
 @ApiTags('Search')
@@ -26,6 +16,7 @@ export class GuestSearchController {
 
   @Public()
   @Version(['1', VERSION_NEUTRAL])
+<<<<<<< HEAD
   @Get()
   @ApiOperation({ summary: 'Search active listings by category' })
   searchListings(@Query() query: SearchQueryDto) {
@@ -42,6 +33,8 @@ export class GuestSearchController {
 
   @Public()
   @Version(['1', VERSION_NEUTRAL])
+=======
+>>>>>>> c655c15d9759c23b64339bdf5444f5842e5b2646
   @Get('stays')
   @ApiOperation({ summary: 'Search active stays' })
   searchStays(@Query() query: StaySearchDto) {
@@ -71,5 +64,4 @@ export class GuestSearchController {
   searchPackages(@Query() query: PackageSearchDto) {
     return this.searchService.searchPackages(query);
   }
-
 }
