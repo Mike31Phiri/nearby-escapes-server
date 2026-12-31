@@ -24,7 +24,7 @@ CREATE TABLE "PackageInventory" (
     "date" DATE,
     "quantity" INTEGER NOT NULL DEFAULT 0,
     "price" INTEGER,
-    "currency" TEXT NOT NOT NULL DEFAULT 'ZMW',
+    "currency" TEXT NOT NULL DEFAULT 'ZMW',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 

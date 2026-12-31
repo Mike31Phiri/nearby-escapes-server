@@ -18,5 +18,5 @@ export class RegisterDto {
   @ApiPropertyOptional({ example: '+260971234567' })
   @IsOptional()
   @IsString()
-  phone?: string;
+  phone: string;
 }

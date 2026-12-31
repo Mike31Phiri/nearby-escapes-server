@@ -80,7 +80,6 @@ model Listing {
   type              ListingType
   title             String
   city              String
-  searchVector      Unsupported("tsvector")?
   currencyCode      String            @default("ZMW") @db.Char(3)
   status            ListingStatus     @default(DRAFT)
   createdAt         DateTime          @default(now())
@@ -527,7 +526,6 @@ model Package {
   slug          String             @unique
   title         String
   description   String
-  searchVector  Unsupported("tsvector")?
   overview      String?
   imageUrl      String?
   pricePerGuest Int
@@ -762,32 +760,6 @@ model ActivityLog {
   metadata     Json?
   createdAt    DateTime @default(now())
   actor        User?    @relation(fields: [actorId], references: [id])
-}
-
-model HostApplication {
-  id                        String                @id @default(uuid())
-  applicantId               String
-  businessName              String
-  businessType              String
-  businessRegistrationNumber String?
-  taxIdentificationNumber   String?
-  registeredAddress         String
-  contactPhone              String?
-  businessDescription       String?
-  locations                 Json?
-  documents                 Json?
-  status                    HostApplicationStatus @default(PENDING)
-  reviewNotes               String?
-  reviewedById              String?
-  reviewedAt                DateTime?
-  createdAt                 DateTime              @default(now())
-  updatedAt                 DateTime              @updatedAt
-  applicant                 User                  @relation("HostApplicationApplicant", fields: [applicantId], references: [id], onDelete: Cascade)
-  reviewedBy                User?                 @relation("HostApplicationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
-
-  @@index([applicantId, status, createdAt])
-  @@index([status, createdAt])
-  @@index([reviewedById])
 }
 
 model Dispute {

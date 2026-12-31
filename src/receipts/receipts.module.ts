@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bullmq';
 import { PrismaModule } from '../prisma/prisma.module';
 import { MailModule } from '../mail/mail.module';
-import { QueuesModule } from '../queues/queues.module';
+import {
+  QueueRegistrationModule,
+  QueuesModule,
+} from '../queues/queues.module';
 import {
   EMAIL_EVENTS_QUEUE,
   RECEIPT_EVENTS_QUEUE,
@@ -15,8 +17,10 @@ import { ReceiptsService } from './receipts.service';
     PrismaModule,
     MailModule,
     QueuesModule,
-    BullModule.registerQueue({ name: RECEIPT_EVENTS_QUEUE }),
-    BullModule.registerQueue({ name: EMAIL_EVENTS_QUEUE }),
+    QueueRegistrationModule.forQueues([
+      RECEIPT_EVENTS_QUEUE,
+      EMAIL_EVENTS_QUEUE,
+    ]),
   ],
   providers: [ReceiptsService, ReceiptEventsProcessor],
   exports: [ReceiptsService],

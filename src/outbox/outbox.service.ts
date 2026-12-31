@@ -123,11 +123,13 @@ export class OutboxService {
   ): Promise<void> {
     switch (eventType) {
       case BOOKING_PAID_EVENT:
-        await this.notificationQueue.add(
-          BOOKING_CONFIRMED_NOTIFICATION_JOB,
-          { bookingId: aggregateId },
-          { jobId: `booking-confirmed-notification-${aggregateId}` },
-        );
+        // TESTING: notification queue disabled. Re-enable this add call when
+        // notification jobs are needed again.
+        // await this.notificationQueue.add(
+        //   BOOKING_CONFIRMED_NOTIFICATION_JOB,
+        //   { bookingId: aggregateId },
+        //   { jobId: `booking-confirmed-notification-${aggregateId}` },
+        // );
         await this.receiptQueue.add(
           RECEIPT_GENERATION_JOB,
           { bookingId: aggregateId },
@@ -135,25 +137,28 @@ export class OutboxService {
         );
         return;
       case PAYMENT_FAILED_EVENT:
-        await this.notificationQueue.add(
-          PAYMENT_FAILED_JOB,
-          { bookingId: aggregateId },
-          { jobId: `failed-notification-${aggregateId}` },
-        );
+        // TESTING: notification queue disabled.
+        // await this.notificationQueue.add(
+        //   PAYMENT_FAILED_JOB,
+        //   { bookingId: aggregateId },
+        //   { jobId: `failed-notification-${aggregateId}` },
+        // );
         return;
       case PAYMENT_LATE_EVENT:
-        await this.notificationQueue.add(
-          PAYMENT_LATE_JOB,
-          { bookingId: aggregateId },
-          { jobId: `late-payment-${aggregateId}` },
-        );
+        // TESTING: notification queue disabled.
+        // await this.notificationQueue.add(
+        //   PAYMENT_LATE_JOB,
+        //   { bookingId: aggregateId },
+        //   { jobId: `late-payment-${aggregateId}` },
+        // );
         return;
       case PACKAGE_PAID_EVENT:
-        await this.notificationQueue.add(
-          PACKAGE_CONFIRMED_NOTIFICATION_JOB,
-          { packageBookingId: aggregateId },
-          { jobId: `package-confirmed-notification-${aggregateId}` },
-        );
+        // TESTING: notification queue disabled.
+        // await this.notificationQueue.add(
+        //   PACKAGE_CONFIRMED_NOTIFICATION_JOB,
+        //   { packageBookingId: aggregateId },
+        //   { jobId: `package-confirmed-notification-${aggregateId}` },
+        // );
         await this.receiptQueue.add(
           PACKAGE_RECEIPT_GENERATION_JOB,
           { packageBookingId: aggregateId },
@@ -161,18 +166,20 @@ export class OutboxService {
         );
         return;
       case PACKAGE_PAYMENT_FAILED_EVENT:
-        await this.notificationQueue.add(
-          PACKAGE_PAYMENT_FAILED_JOB,
-          { packageBookingId: aggregateId },
-          { jobId: `package-failed-notification-${aggregateId}` },
-        );
+        // TESTING: notification queue disabled.
+        // await this.notificationQueue.add(
+        //   PACKAGE_PAYMENT_FAILED_JOB,
+        //   { packageBookingId: aggregateId },
+        //   { jobId: `package-failed-notification-${aggregateId}` },
+        // );
         return;
       case PACKAGE_PAYMENT_LATE_EVENT:
-        await this.notificationQueue.add(
-          PACKAGE_PAYMENT_LATE_JOB,
-          { packageBookingId: aggregateId },
-          { jobId: `package-late-payment-${aggregateId}` },
-        );
+        // TESTING: notification queue disabled.
+        // await this.notificationQueue.add(
+        //   PACKAGE_PAYMENT_LATE_JOB,
+        //   { packageBookingId: aggregateId },
+        //   { jobId: `package-late-payment-${aggregateId}` },
+        // );
         return;
       default:
         this.logger.warn(`Outbox: skip unknown event type ${eventType}`);

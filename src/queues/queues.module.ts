@@ -1,13 +1,40 @@
-import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bullmq';
+import { DynamicModule, Module } from '@nestjs/common';
+import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import {
+  EMAIL_EVENTS_QUEUE,
+  NOTIFICATION_EVENTS_QUEUE,
+  PACKAGE_EVENTS_QUEUE,
+  RECEIPT_EVENTS_QUEUE,
+} from './queues.constants';
+
+const configModule = ConfigModule.forRoot({ isGlobal: true });
+const redisDisabled = process.env.DISABLE_REDIS === 'true';
+
+const noopQueue = {
+  add: async () => ({ id: 'redis-disabled' }),
+};
+
+const noopQueueProviders = [
+  EMAIL_EVENTS_QUEUE,
+  NOTIFICATION_EVENTS_QUEUE,
+  PACKAGE_EVENTS_QUEUE,
+  RECEIPT_EVENTS_QUEUE,
+].map((name) => ({
+  provide: getQueueToken(name),
+  useValue: noopQueue,
+}));
 
 @Module({
   imports: [
-    BullModule.forRootAsync({
-      imports: [ConfigModule],
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
+    configModule,
+    ...(redisDisabled
+      ? []
+      : [
+          BullModule.forRootAsync({
+            imports: [ConfigModule],
+            inject: [ConfigService],
+            useFactory: (config: ConfigService) => {
         const redisUrl = config.get<string>('REDIS_URL');
         const tlsEnabled = config.get<string>('REDIS_TLS') === 'true';
         let connection;
@@ -41,18 +68,34 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
           };
         }
 
-        return {
-          connection,
-          defaultJobOptions: {
-            attempts: 5,
-            backoff: { type: 'exponential', delay: 1000 },
-            removeOnComplete: { count: 500 },
-            removeOnFail: { count: 1000 },
-          },
-        };
-      },
-    }),
+              return {
+                connection,
+                defaultJobOptions: {
+                  attempts: 5,
+                  backoff: { type: 'exponential', delay: 1000 },
+                  removeOnComplete: { count: 500 },
+                  removeOnFail: { count: 1000 },
+                },
+              };
+            },
+          }),
+        ]),
   ],
-  exports: [BullModule],
+  providers: redisDisabled ? noopQueueProviders : [],
+  exports: redisDisabled
+    ? noopQueueProviders.map((provider) => provider.provide)
+    : [BullModule],
 })
 export class QueuesModule {}
+
+@Module({})
+export class QueueRegistrationModule {
+  static forQueues(names: string[]): DynamicModule {
+    ConfigModule.forRoot({ isGlobal: true });
+    const disabled = process.env.DISABLE_REDIS === 'true';
+    return {
+      module: QueueRegistrationModule,
+      imports: disabled ? [] : names.map((name) => BullModule.registerQueue({ name })),
+    };
+  }
+}

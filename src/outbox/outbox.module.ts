@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bullmq';
 import { PrismaModule } from '../prisma/prisma.module';
-import { QueuesModule } from '../queues/queues.module';
+import {
+  QueueRegistrationModule,
+  QueuesModule,
+} from '../queues/queues.module';
 import {
   NOTIFICATION_EVENTS_QUEUE,
   RECEIPT_EVENTS_QUEUE,
@@ -13,8 +15,10 @@ import { OutboxPublisher } from './outbox.publisher';
   imports: [
     PrismaModule,
     QueuesModule,
-    BullModule.registerQueue({ name: NOTIFICATION_EVENTS_QUEUE }),
-    BullModule.registerQueue({ name: RECEIPT_EVENTS_QUEUE }),
+    QueueRegistrationModule.forQueues([
+      NOTIFICATION_EVENTS_QUEUE,
+      RECEIPT_EVENTS_QUEUE,
+    ]),
   ],
   providers: [OutboxService, OutboxPublisher],
   exports: [OutboxService],

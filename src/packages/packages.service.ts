@@ -460,11 +460,13 @@ export class PackagesService {
       return true;
     });
     if (expired) {
-      await this.notificationQueue.add(
-        PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
-        { packageBookingId },
-        { jobId: `package-hold-expired-notification-${packageBookingId}` },
-      );
+      // TESTING: notification queue disabled. Re-enable this add call when
+      // notification jobs are needed again.
+      // await this.notificationQueue.add(
+      //   PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
+      //   { packageBookingId },
+      //   { jobId: `package-hold-expired-notification-${packageBookingId}` },
+      // );
     }
     return expired;
   }

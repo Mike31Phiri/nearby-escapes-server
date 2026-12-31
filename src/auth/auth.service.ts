@@ -76,7 +76,7 @@ export class AuthService {
         },
       });
     }
-
+          
     // Send verification email only upon signing up / re-registering
     await this.notifications.sendVerificationCode(user.email, user.name, verificationCode);
 

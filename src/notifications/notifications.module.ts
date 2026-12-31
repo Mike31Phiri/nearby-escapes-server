@@ -5,8 +5,10 @@ import { HostNotificationsController } from './controllers/host.controller';
 import { NotificationsService } from './notifications.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { MailModule } from '../mail/mail.module';
-import { BullModule } from '@nestjs/bullmq';
-import { QueuesModule } from '../queues/queues.module';
+import {
+  QueueRegistrationModule,
+  QueuesModule,
+} from '../queues/queues.module';
 import { NOTIFICATION_EVENTS_QUEUE } from '../queues/queues.constants';
 import { NotificationEventsProcessor } from './notification-events.processor';
 
@@ -15,14 +17,16 @@ import { NotificationEventsProcessor } from './notification-events.processor';
     PrismaModule,
     MailModule,
     QueuesModule,
-    BullModule.registerQueue({ name: NOTIFICATION_EVENTS_QUEUE }),
+    QueueRegistrationModule.forQueues([NOTIFICATION_EVENTS_QUEUE]),
   ],
   controllers: [
     GuestNotificationsController,
     HostNotificationsController,
     AdminNotificationsController,
   ],
-  providers: [NotificationsService, NotificationEventsProcessor],
+  // TESTING: processor provider commented out so notification jobs are not
+  // consumed. Queue registration remains available for re-enabling.
+  providers: [NotificationsService /*, NotificationEventsProcessor */],
   exports: [NotificationsService],
 })
 export class NotificationsModule {}

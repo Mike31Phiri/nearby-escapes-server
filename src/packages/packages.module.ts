@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bullmq';
 import { PrismaModule } from '../prisma/prisma.module';
-import { QueuesModule } from '../queues/queues.module';
+import {
+  QueueRegistrationModule,
+  QueuesModule,
+} from '../queues/queues.module';
 import { BookingsModule } from '../bookings/bookings.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import {
@@ -19,8 +21,10 @@ import { PackagesService } from './packages.service';
     QueuesModule,
     BookingsModule,
     OutboxModule,
-    BullModule.registerQueue({ name: PACKAGE_EVENTS_QUEUE }),
-    BullModule.registerQueue({ name: NOTIFICATION_EVENTS_QUEUE }),
+    QueueRegistrationModule.forQueues([
+      PACKAGE_EVENTS_QUEUE,
+      NOTIFICATION_EVENTS_QUEUE,
+    ]),
   ],
   controllers: [GuestPackagesController, AdminPackagesController],
   providers: [PackagesService, PackageEventsProcessor],

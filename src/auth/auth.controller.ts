@@ -101,7 +101,7 @@ export class AuthController {
 
   @Public()
   @Post('verify-email')
-  @Throttle({ default: { limit: 5, ttl: 900000 } })
+  
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Email verification (disabled)',

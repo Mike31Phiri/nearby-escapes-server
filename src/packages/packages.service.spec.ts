@@ -1,9 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { PackagesService } from './packages.service';
 import {
-  PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
-} from '../queues/queues.constants';
-import {
   PACKAGE_PAID_EVENT,
   PACKAGE_PAYMENT_LATE_EVENT,
 } from '../outbox/outbox.service';
@@ -108,11 +105,7 @@ describe('PackagesService', () => {
     prisma.transportInventory = { update: jest.fn() };
     prisma.packageBooking.findMany.mockResolvedValue([{ id: 'b2' }]);
     await expect(service.expireHold('b1')).resolves.toBe(true);
-    expect(notificationQueue.add).toHaveBeenCalledWith(
-      PACKAGE_HOLD_EXPIRED_NOTIFICATION_JOB,
-      { packageBookingId: 'b1' },
-      expect.objectContaining({ jobId: 'package-hold-expired-notification-b1' }),
-    );
+    expect(notificationQueue.add).not.toHaveBeenCalled();
     await service.expireOverdueHolds();
   });
 

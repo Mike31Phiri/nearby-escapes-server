@@ -22,7 +22,7 @@ async function bootstrap() {
       process.env.APP_URL,
       `http://localhost:${port}`,
       `http://127.0.0.1:${port}`,
-    ]
+    ] 
       .filter((value): value is string => Boolean(value))
       .flatMap((value) => value.split(','))
       .map((origin) => origin.trim())
@@ -38,14 +38,16 @@ async function bootstrap() {
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
   });
+  
   app.use(helmet());
   app.use(cookieParser());
   app.use((req: Request, res: Response, next: NextFunction) => {
     const isUnsafeMethod = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
     const hasAuthCookie = Boolean(req.cookies?.access_token);
     const origin = req.get('origin');
-
+   
     if (
+      process.env.NODE_ENV === 'production' && 
       isUnsafeMethod &&
       hasAuthCookie &&
       (!origin || !allowedOrigins.has(origin))
