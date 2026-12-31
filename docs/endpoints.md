@@ -120,8 +120,6 @@ Search routes are public and answer on `/api/...` and `/api/v1/...`. `q` is requ
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
-| GET | `/search` | Public | Search active listings by category. `q` and `type` are required (`STAY`, `ESCAPE`, `TRANSPORT` or `PACKAGE`). Other filters are optional: `city`, `partnerId`, `to`, `dates`, `date`, `minPrice`, `maxPrice`, `guests`, `roomType`, `transportType`, `vehicleType`, `origin`, `destination`. |
-| POST | `/search` | Public | Search with a JSON body: `type`, `text`, optional `filters` (`city`, `partnerId`, `guests`, `roomTypeIds`, `minPrice`, `maxPrice`, `transportTypeId`, `vehicleTypeId`), `page`, `limit`. Returns `{ data, meta }`. |
 | GET | `/search/stays` | Public | Search active stays. Filters: `city`, `partnerId`, `guests`, `minPrice`, `maxPrice`, `dates` or `date`, `roomType`, `roomTypeIds`. |
 | GET | `/search/escapes` | Public | Search active escapes. Filters: `city`, `partnerId`, `guests`, `minPrice`, `maxPrice`, `dates` or `date`. |
 | GET | `/search/transport` | Public | Search active transport. Filters: `origin`, `destination`, `transportType`, `vehicleType`, `guests` (minimum seats), `minPrice`, `maxPrice`, `dates` or `date`. |

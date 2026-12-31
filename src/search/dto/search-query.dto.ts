@@ -1,33 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform, Type } from 'class-transformer';
+import { Type } from 'class-transformer';
 import {
   IsArray,
-  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   Min,
 } from 'class-validator';
-
-const TYPE_ALIASES: Record<string, string> = {
-  stay: 'STAY',
-  stays: 'STAY',
-  escape: 'ESCAPE',
-  escapes: 'ESCAPE',
-  experience: 'ESCAPE',
-  experiences: 'ESCAPE',
-  transport: 'TRANSPORT',
-  transports: 'TRANSPORT',
-  package: 'PACKAGE',
-  packages: 'PACKAGE',
-};
-
-function normalizeType(value: unknown) {
-  if (typeof value !== 'string') return value;
-  const key = value.trim().toLowerCase();
-  return TYPE_ALIASES[key] ?? value.trim().toUpperCase();
-}
 
 // Fields shared by every category search.
 export class BaseSearchDto {
@@ -129,45 +109,3 @@ export class TransportSearchDto extends BaseSearchDto {
 
 // Search published packages. Filters: price, guests, dates.
 export class PackageSearchDto extends BaseSearchDto {}
-
-export class SearchQueryDto extends BaseSearchDto {
-  @ApiProperty({
-    description: 'Active category: STAY, ESCAPE, TRANSPORT or PACKAGE',
-    enum: ['STAY', 'ESCAPE', 'TRANSPORT', 'PACKAGE'],
-  })
-  @Transform(({ value }) => normalizeType(value))
-  @IsNotEmpty()
-  @IsIn(['STAY', 'ESCAPE', 'TRANSPORT', 'PACKAGE'])
-  type: string;
-
-  @ApiPropertyOptional({ description: 'Room type name for stays' })
-  @IsOptional()
-  @IsString()
-  roomType?: string;
-
-  @ApiPropertyOptional({ description: 'Room type ids for stays', type: [String] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  roomTypeIds?: string[];
-
-  @ApiPropertyOptional({ description: 'Transport type name or id' })
-  @IsOptional()
-  @IsString()
-  transportType?: string;
-
-  @ApiPropertyOptional({ description: 'Vehicle type name or id' })
-  @IsOptional()
-  @IsString()
-  vehicleType?: string;
-
-  @ApiPropertyOptional({ description: 'Transport origin name' })
-  @IsOptional()
-  @IsString()
-  origin?: string;
-
-  @ApiPropertyOptional({ description: 'Transport destination name' })
-  @IsOptional()
-  @IsString()
-  destination?: string;
-}
