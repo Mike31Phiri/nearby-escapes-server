@@ -11,7 +11,8 @@ describe('S3Service', () => {
   beforeEach(() => {
     const config = { get: jest.fn((key: string) => configValues[key]) } as any;
     service = new S3Service(config);
-    send = jest.spyOn((service as any).s3, 'send').mockResolvedValue({ ETag: 'etag' });
+    send = jest.fn().mockResolvedValue({ ETag: 'etag' });
+    (service as any).s3 = { send };
   });
 
   it('reports whether required S3 settings are configured', () => {

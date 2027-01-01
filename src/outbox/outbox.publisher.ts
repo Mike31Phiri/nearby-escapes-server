@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Interval } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import { OutboxService } from './outbox.service';
 
 @Injectable()
@@ -8,8 +8,11 @@ export class OutboxPublisher {
 
   constructor(private readonly outbox: OutboxService) {}
 
-  /** Polls the outbox every 2 seconds. */
-  @Interval(2_000)
+  /**
+   * Cron job that runs every 2 seconds. It reads the OutboxEvent table for
+   * PENDING rows and moves each one to Redis.
+   */
+  @Cron('*/2 * * * * *', { name: 'outbox-poll' })
   async poll(): Promise<void> {
     try {
       const count = await this.outbox.publishPending();

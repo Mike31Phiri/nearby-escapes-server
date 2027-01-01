@@ -1,4 +1,6 @@
 jest.mock('@nestjs/bullmq', () => {
+  process.env.DISABLE_REDIS = 'true';
+  process.env.JWT_SECRET ||= 'test-jwt-secret';
   const { Inject } = jest.requireActual('@nestjs/common');
   class BullModuleStub {}
   const queueProvider = (name: string) => ({
@@ -8,11 +10,14 @@ jest.mock('@nestjs/bullmq', () => {
 
   Object.assign(BullModuleStub, {
     forRootAsync: () => ({ module: BullModuleStub, global: true }),
-    registerQueue: (...queues: Array<{ name: string }>) => ({
-      module: BullModuleStub,
-      providers: queues.map(({ name }) => queueProvider(name)),
-      exports: queues.map(({ name }) => `BullQueue_${name}`),
-    }),
+    registerQueue: (...queues: Array<{ name: string }>) => {
+      class QueueDynamicModule {}
+      return {
+        module: QueueDynamicModule,
+        providers: queues.map(({ name }) => queueProvider(name)),
+        exports: queues.map(({ name }) => `BullQueue_${name}`),
+      };
+    },
   });
 
   return {
@@ -41,9 +46,8 @@ import { BadRequestException, INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
-import { PackagesService } from './../src/packages/packages.service';
-import { PaymentsService } from './../src/payments/payments.service';
 import { SearchService } from './../src/search/search.service';
+import { PackagesService } from './../src/packages/packages.service';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
@@ -52,29 +56,16 @@ describe('AppController (e2e)', () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
-      .overrideProvider(PackagesService)
-      .useValue({
-        listPublished: jest.fn().mockResolvedValue([]),
-        findPublished: jest.fn().mockResolvedValue({ id: 'p1' }),
-      })
       .overrideProvider(SearchService)
-      .useValue({
-        searchStays: jest.fn().mockResolvedValue([]),
-        searchEscapes: jest.fn().mockResolvedValue([]),
-        searchTransport: jest.fn().mockResolvedValue([]),
-        searchPackages: jest.fn().mockResolvedValue([]),
-      })
-      .overrideProvider(PaymentsService)
-      .useValue({
-        handleDpoWebhook: jest.fn().mockImplementation(() => {
-          throw new BadRequestException('Malformed callback');
-        }),
-      })
+      .useValue({ searchStays: jest.fn().mockResolvedValue([]) })
+      .overrideProvider(PackagesService)
+      .useValue({ listPublished: jest.fn().mockResolvedValue([]) })
       .compile();
 
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api');
-    await app.init();
+    app.enableVersioning({ type: VersioningType.URI });
+    await app.listen(0);
   });
 
   afterEach(async () => {
@@ -94,9 +85,9 @@ describe('AppController (e2e)', () => {
       .expect(401);
   });
 
-  it('POST /api/bookings/:id/check-in rejects unauthenticated requests', () => {
+  it('POST /api/admin/bookings/:id/check-in rejects unauthenticated requests', () => {
     return request(app.getHttpServer())
-      .post('/api/bookings/test-booking/check-in')
+      .post('/api/admin/bookings/test-booking/check-in')
       .send({
         invoiceNumber: 'INV-TEST',
         payoutMethod: 'MOBILE_MONEY',
@@ -113,12 +104,12 @@ describe('AppController (e2e)', () => {
   });
 
   it('GET /api/packages serves the published package catalog', () => {
-    return request(app.getHttpServer()).get('/api/packages').expect(200);
+    return request(app.getHttpServer()).get('/api/packages').expect(200).expect([]);
   });
 
-  it('POST /api/packages is restricted to authenticated administrators', () => {
+  it('POST /api/admin/packages is restricted to authenticated administrators', () => {
     return request(app.getHttpServer())
-      .post('/api/packages')
+      .post('/api/admin/packages')
       .send({})
       .expect(401);
   });

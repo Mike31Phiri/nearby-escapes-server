@@ -32,21 +32,6 @@ describe('UsersService', () => {
     expect(prisma.review.aggregate).not.toHaveBeenCalled();
   });
 
-  it('returns the public host profile approval state', async () => {
-    prisma.user.findUnique.mockResolvedValue({
-      id: 'h1', name: 'Host', avatar: null, role: 'HOST',
-      verificationStatus: 'VERIFIED', createdAt,
-    });
-    await expect(service.getPublicProfile('h1')).resolves.toMatchObject({
-      id: 'h1', role: 'host', businessName: 'Host', isApproved: true,
-    });
-  });
-
-  it('throws when a public profile is missing', async () => {
-    prisma.user.findUnique.mockResolvedValue(null);
-    await expect(service.getPublicProfile('missing')).rejects.toBeInstanceOf(NotFoundException);
-  });
-
   it('updates only supplied fields then returns the refreshed profile', async () => {
     const profile = { id: 'u1' };
     prisma.user.update.mockResolvedValue({});

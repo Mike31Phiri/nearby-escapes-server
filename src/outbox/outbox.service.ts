@@ -5,7 +5,10 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   BOOKING_CONFIRMED_NOTIFICATION_JOB,
+  EINVOICE_CREATE_JOB,
+  EINVOICE_EVENTS_QUEUE,
   NOTIFICATION_EVENTS_QUEUE,
+  PACKAGE_EINVOICE_CREATE_JOB,
   PACKAGE_CONFIRMED_NOTIFICATION_JOB,
   PACKAGE_PAYMENT_FAILED_JOB,
   PACKAGE_PAYMENT_LATE_JOB,
@@ -42,6 +45,8 @@ export class OutboxService {
     private readonly notificationQueue: Queue,
     @InjectQueue(RECEIPT_EVENTS_QUEUE)
     private readonly receiptQueue: Queue,
+    @InjectQueue(EINVOICE_EVENTS_QUEUE)
+    private readonly einvoiceQueue: Queue,
   ) {}
 
   /**
@@ -60,10 +65,11 @@ export class OutboxService {
   }
 
   /**
-   * Moves PENDING rows to Redis. One row is claimed with SKIP LOCKED, so two
-   * publishers never send the same row. After a successful add the row is
-   * marked PUBLISHED. Job ids also match the old fixed ids, so a retry of
-   * the same event is safe.
+   * Moves PENDING rows to Redis. The OutboxPublisher cron job calls this every
+   * 2 seconds. One row is claimed with SKIP LOCKED, so two publishers never
+   * send the same row. After a successful add the row is marked PUBLISHED.
+   * Job ids also match the old fixed ids, so a retry of the same event is
+   * safe.
    */
   async publishPending(limit = 25): Promise<number> {
     if (this.publishing) return 0;
@@ -135,6 +141,11 @@ export class OutboxService {
           { bookingId: aggregateId },
           { jobId: `receipt-${aggregateId}` },
         );
+        await this.einvoiceQueue.add(
+          EINVOICE_CREATE_JOB,
+          { bookingId: aggregateId },
+          { jobId: `einvoice-${aggregateId}` },
+        );
         return;
       case PAYMENT_FAILED_EVENT:
         // TESTING: notification queue disabled.
@@ -163,6 +174,11 @@ export class OutboxService {
           PACKAGE_RECEIPT_GENERATION_JOB,
           { packageBookingId: aggregateId },
           { jobId: `package-receipt-${aggregateId}` },
+        );
+        await this.einvoiceQueue.add(
+          PACKAGE_EINVOICE_CREATE_JOB,
+          { packageBookingId: aggregateId },
+          { jobId: `package-einvoice-${aggregateId}` },
         );
         return;
       case PACKAGE_PAYMENT_FAILED_EVENT:

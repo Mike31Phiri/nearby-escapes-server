@@ -4,6 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -97,7 +98,15 @@ function normaliseCurrency(
 
 @Injectable()
 export class ListingsService {
+  private readonly logger = new Logger(ListingsService.name);
+
   constructor(private readonly prisma: PrismaService) {}
+
+  private debugChain(message: string) {
+    if (process.env.DEBUG_LISTINGS_CHAIN === '1') {
+      this.logger.debug(message);
+    }
+  }
 
   // ============================================================
   // FORMATTING
@@ -463,6 +472,7 @@ export class ListingsService {
     user: { id: string },
     type: 'STAY' | 'ESCAPE' | 'TRANSPORT',
   ) {
+    this.debugChain(`chain write listing=${id} type=${type} host=${user.id}`);
     const listing = await this.ownedListing(id, user);
 
     const full = await this.prisma.listing.findUnique({
@@ -508,6 +518,7 @@ export class ListingsService {
         err instanceof Prisma.PrismaClientKnownRequestError &&
         err.code === 'P2002'
       ) {
+        this.debugChain('chain write conflict (P2002)');
         throw new ConflictException(
           'A row for this date or name already exists.',
         );

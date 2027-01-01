@@ -1,75 +1,79 @@
+import { Role } from '@prisma/client';
+import { AdminAuthController } from './controllers/admin.controller';
 import { GuestAuthController } from './controllers/guest.controller';
 import { HostAuthController } from './controllers/host.controller';
-import { AdminAuthController } from './controllers/admin.controller';
 
-describe('Current auth controllers', () => {
-  let auth: Record<string, jest.Mock>;
-  let config: { get: jest.Mock };
-  let guest: GuestAuthController;
-  let host: HostAuthController;
-  let admin: AdminAuthController;
-  const dto = { email: 'guest@example.com', password: 'Password123!' };
-  const response = { cookie: jest.fn() };
+describe('Auth controllers', () => {
+  let auth: any;
+  let config: any;
+  let response: any;
+  const dto = { email: 'user@example.com', password: 'Password123!', name: 'User' };
 
   beforeEach(() => {
     auth = {
-      register: jest.fn().mockResolvedValue({ id: 'u1' }),
-      login: jest.fn().mockResolvedValue({
-        token: 'jwt',
-        user: { id: 'u1', role: 'GUEST' },
-      }),
+      register: jest.fn().mockResolvedValue({ user: { id: 'u1' }, message: 'registered' }),
+      login: jest.fn().mockResolvedValue({ token: 'jwt', user: { id: 'u1' } }),
       verifyEmail: jest.fn().mockResolvedValue({ success: true }),
-      resendVerificationCode: jest.fn().mockResolvedValue({ success: true }),
-      forgotPassword: jest.fn().mockResolvedValue({ success: true }),
-      resetPassword: jest.fn().mockResolvedValue({ success: true }),
+      resendVerificationCode: jest.fn().mockResolvedValue({ message: 'sent' }),
+      forgotPassword: jest.fn().mockResolvedValue({ message: 'accepted' }),
+      resetPassword: jest.fn().mockResolvedValue({ message: 'reset' }),
     };
     config = { get: jest.fn().mockReturnValue('development') };
-    guest = new GuestAuthController(auth as any, config as any);
-    host = new HostAuthController(auth as any, config as any);
-    admin = new AdminAuthController(auth as any, config as any);
+    response = { cookie: jest.fn(), clearCookie: jest.fn() };
   });
 
-  it('delegates guest registration and login with the guest role', async () => {
-    await guest.register(dto as any);
-    await guest.login(dto as any, response as any);
-    expect(auth.register).toHaveBeenCalledWith(dto, 'GUEST');
-    expect(auth.login).toHaveBeenCalledWith(dto, 'GUEST');
-    expect(response.cookie).toHaveBeenCalled();
-  });
+  it('registers guest and host accounts under their own portal role', async () => {
+    const guest = new GuestAuthController(auth, config);
+    const host = new HostAuthController(auth, config);
 
-  it('delegates host registration and login with the host role', async () => {
+    await expect(guest.register(dto as any)).resolves.toMatchObject({ user: { id: 'u1' } });
+    expect(auth.register).toHaveBeenCalledWith(dto, Role.GUEST);
+
     await host.register(dto as any);
-    await host.login(dto as any, response as any);
-    expect(auth.register).toHaveBeenCalledWith(dto, 'HOST');
-    expect(auth.login).toHaveBeenCalledWith(dto, 'HOST');
+    expect(auth.register).toHaveBeenLastCalledWith(dto, Role.HOST);
   });
 
-  it('delegates admin login and regain-access with the admin role', async () => {
-    await admin.login(dto as any, response as any);
-    await admin.regainAccess(dto as any);
-    expect(auth.login).toHaveBeenCalledWith(dto, 'ADMIN');
-    expect(auth.forgotPassword).toHaveBeenCalledWith(dto, 'ADMIN');
+  it('logs into only the portal of each controller and sets the cookie', async () => {
+    const guest = new GuestAuthController(auth, config);
+    const host = new HostAuthController(auth, config);
+    const admin = new AdminAuthController(auth, config);
+
+    await expect(guest.login(dto as any, response)).resolves.toEqual({
+      user: { id: 'u1' },
+      accessToken: 'jwt',
+    });
+    expect(auth.login).toHaveBeenCalledWith(dto, Role.GUEST);
+    expect(response.cookie).toHaveBeenCalledWith(
+      'access_token',
+      'jwt',
+      expect.objectContaining({ httpOnly: true, secure: false, sameSite: 'lax' }),
+    );
+
+    await host.login(dto as any, response);
+    expect(auth.login).toHaveBeenLastCalledWith(dto, Role.HOST);
+
+    await admin.login(dto as any, response);
+    expect(auth.login).toHaveBeenLastCalledWith(dto, Role.ADMIN);
+    expect(response.cookie).toHaveBeenCalledTimes(3);
   });
 
-  it('delegates guest verification and password recovery endpoints', async () => {
-    await guest.verifyEmail(dto as any);
-    await guest.resendVerification(dto as any);
-    await guest.forgotPassword(dto as any);
-    await guest.resetPassword(dto as any);
-    expect(auth.verifyEmail).toHaveBeenCalledWith(dto);
-    expect(auth.resendVerificationCode).toHaveBeenCalledWith(dto);
-    expect(auth.forgotPassword).toHaveBeenCalledWith(dto, 'GUEST');
-    expect(auth.resetPassword).toHaveBeenCalledWith(dto);
-  });
+  it('delegates verification, recovery and admin regain access', async () => {
+    const guest = new GuestAuthController(auth, config);
+    const host = new HostAuthController(auth, config);
+    const admin = new AdminAuthController(auth, config);
 
-  it('delegates host verification and password recovery endpoints', async () => {
-    await host.verifyEmail(dto as any);
-    await host.resendVerification(dto as any);
-    await host.forgotPassword(dto as any);
-    await host.resetPassword(dto as any);
-    expect(auth.verifyEmail).toHaveBeenCalledWith(dto);
-    expect(auth.resendVerificationCode).toHaveBeenCalledWith(dto);
-    expect(auth.forgotPassword).toHaveBeenCalledWith(dto, 'HOST');
-    expect(auth.resetPassword).toHaveBeenCalledWith(dto);
+    await expect(guest.verifyEmail({} as any)).resolves.toEqual({ success: true });
+    await expect(guest.resendVerification({} as any)).resolves.toEqual({ message: 'sent' });
+    await guest.forgotPassword({ email: dto.email } as any);
+    await host.forgotPassword({ email: dto.email } as any);
+    await admin.regainAccess({ email: dto.email } as any);
+    await guest.resetPassword({ token: 'token' } as any);
+
+    expect(auth.verifyEmail).toHaveBeenCalled();
+    expect(auth.resendVerificationCode).toHaveBeenCalled();
+    expect(auth.forgotPassword).toHaveBeenNthCalledWith(1, { email: dto.email }, Role.GUEST);
+    expect(auth.forgotPassword).toHaveBeenNthCalledWith(2, { email: dto.email }, Role.HOST);
+    expect(auth.forgotPassword).toHaveBeenNthCalledWith(3, { email: dto.email }, Role.ADMIN);
+    expect(auth.resetPassword).toHaveBeenCalled();
   });
 });

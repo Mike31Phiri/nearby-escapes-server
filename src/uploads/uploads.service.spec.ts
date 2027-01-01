@@ -3,15 +3,14 @@ import { UploadsService } from './uploads.service';
 describe('UploadsService', () => {
   let prisma: any;
   let s3: any;
+  let malwareScanner: any;
   let service: UploadsService;
+
   beforeEach(() => {
-    prisma = {
-      stayImage: { findMany: jest.fn(), findFirst: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
-      experienceImage: { findMany: jest.fn(), findFirst: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
-      transportImage: { findMany: jest.fn(), findFirst: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
-    };
+    prisma = {};
     s3 = { isEnabled: jest.fn().mockReturnValue(false), upload: jest.fn(), deleteOne: jest.fn() };
-    service = new UploadsService(prisma, s3);
+    malwareScanner = { validateBuffer: jest.fn() };
+    service = new UploadsService(prisma, s3, malwareScanner);
   });
 
   it('uploads to S3 or returns local placeholder paths', async () => {
@@ -23,30 +22,41 @@ describe('UploadsService', () => {
     expect(s3.upload).toHaveBeenCalledWith(files[0].buffer, 'a.png', { folder: 'avatars', contentType: 'image/png' });
   });
 
+  it('validates the buffer on avatar upload', async () => {
+    s3.upload.mockResolvedValue({ url: 'https://cdn/avatar.png', key: 'avatars/avatar.png' });
+    const file = { buffer: Buffer.from('x'), originalname: 'avatar.png', mimetype: 'image/png' } as any;
+    await expect(service.uploadAvatar(file)).resolves.toEqual({
+      url: 'https://cdn/avatar.png',
+      key: 'avatars/avatar.png',
+    });
+    expect(malwareScanner.validateBuffer).toHaveBeenCalledWith(file.buffer, 'image/png', 'avatar.png');
+  });
+
   it('deletes a photo and tolerates S3 failures', async () => {
     s3.isEnabled.mockReturnValue(true);
     s3.deleteOne.mockRejectedValue(new Error('offline'));
     await expect(service.deletePhoto('url')).resolves.toEqual({ deleted: 'url' });
   });
 
-  it.each([
-    ['Stay', 'stayImage', 'stayId', 's1'],
-    ['Experience', 'experienceImage', 'experienceId', 'e1'],
-    ['Transport', 'transportImage', 'transportId', 't1'],
-  ])('gets, adds, and deletes %s images', async (_label, table, foreignKey, id) => {
-    const model = prisma[table as string];
-    model.findMany.mockResolvedValue([{ id: 'i1' }]);
-    const getMethod = `get${_label}Images` as keyof UploadsService;
-    const addMethod = `add${_label}Images` as keyof UploadsService;
-    const deleteMethod = `delete${_label}Image` as keyof UploadsService;
-    await expect((service[getMethod] as any)(id)).resolves.toEqual([{ id: 'i1' }]);
-    model.findFirst.mockResolvedValue({ sortOrder: 3 });
-    const files = [{ buffer: Buffer.from('x'), originalname: 'img.png' }];
-    await (service[addMethod] as any)(id, files);
-    const url = `/${_label.toLowerCase()}s/${id}/img.png`;
-    expect(model.createMany).toHaveBeenCalledWith({ data: [{ [foreignKey as string]: id, url, sortOrder: 4 }] });
-    s3.isEnabled.mockReturnValue(false);
-    await (service[deleteMethod] as any)(id, url);
-    expect(model.deleteMany).toHaveBeenCalledWith({ where: { [foreignKey as string]: id, url } });
+  it('returns image URLs for stay, experience and transport galleries', async () => {
+    const files = [{ buffer: Buffer.from('x'), originalname: 'img.png', mimetype: 'image/png' }];
+
+    await expect(service.getStayImages('s1')).resolves.toEqual([]);
+    await expect(service.addStayImages('s1', files)).resolves.toEqual([
+      { id: 's1-0', url: '/stays/s1/img.png', sortOrder: 0 },
+    ]);
+    await expect(service.deleteStayImage('s1', '/stays/s1/img.png')).resolves.toEqual([]);
+
+    await expect(service.getExperienceImages('e1')).resolves.toEqual([]);
+    await expect(service.addExperienceImages('e1', files)).resolves.toEqual([
+      { id: 'e1-0', url: '/escapes/e1/img.png', sortOrder: 0 },
+    ]);
+    await expect(service.deleteExperienceImage('e1', '/escapes/e1/img.png')).resolves.toEqual([]);
+
+    await expect(service.getTransportImages('t1')).resolves.toEqual([]);
+    await expect(service.addTransportImages('t1', files)).resolves.toEqual([
+      { id: 't1-0', url: '/transports/t1/img.png', sortOrder: 0 },
+    ]);
+    await expect(service.deleteTransportImage('t1', '/transports/t1/img.png')).resolves.toEqual([]);
   });
 });

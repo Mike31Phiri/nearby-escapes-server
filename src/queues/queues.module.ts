@@ -2,6 +2,7 @@ import { DynamicModule, Module } from '@nestjs/common';
 import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import {
+  EINVOICE_EVENTS_QUEUE,
   EMAIL_EVENTS_QUEUE,
   NOTIFICATION_EVENTS_QUEUE,
   PACKAGE_EVENTS_QUEUE,
@@ -16,6 +17,7 @@ const noopQueue = {
 };
 
 const noopQueueProviders = [
+  EINVOICE_EVENTS_QUEUE,
   EMAIL_EVENTS_QUEUE,
   NOTIFICATION_EVENTS_QUEUE,
   PACKAGE_EVENTS_QUEUE,
