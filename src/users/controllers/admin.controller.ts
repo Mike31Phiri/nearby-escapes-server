@@ -24,7 +24,7 @@ import { CreateAdminUserDto, UpdateAdminUserDto } from '../dto/admin-user.dto';
 
 @ApiTags('Admin Users')
 @ApiBearerAuth('access-token')
-@Controller('admin/users')
+@Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('ADMIN', 'SUPER_ADMIN')
 export class AdminUsersController {

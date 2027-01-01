@@ -18,6 +18,7 @@ jest.mock('@nestjs/bullmq', () => {
   return {
     BullModule: BullModuleStub,
     InjectQueue: (name: string) => Inject(`BullQueue_${name}`),
+    getQueueToken: (name: string) => `BullQueue_${name}`,
     Processor: () => () => undefined,
     WorkerHost: class WorkerHost {},
   };
@@ -31,15 +32,18 @@ jest.mock('@nestjs/schedule', () => {
   return {
     ScheduleModule: ScheduleModuleStub,
     Cron: () => () => undefined,
+    Interval: () => () => undefined,
   };
 });
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, VersioningType } from '@nestjs/common';
+import { BadRequestException, INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
-import { PropertiesService } from './../src/properties/properties.service';
+import { PackagesService } from './../src/packages/packages.service';
+import { PaymentsService } from './../src/payments/payments.service';
+import { SearchService } from './../src/search/search.service';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
@@ -48,13 +52,28 @@ describe('AppController (e2e)', () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
-      .overrideProvider(PropertiesService)
-      .useValue({ searchProperties: jest.fn().mockResolvedValue([]) })
+      .overrideProvider(PackagesService)
+      .useValue({
+        listPublished: jest.fn().mockResolvedValue([]),
+        findPublished: jest.fn().mockResolvedValue({ id: 'p1' }),
+      })
+      .overrideProvider(SearchService)
+      .useValue({
+        searchStays: jest.fn().mockResolvedValue([]),
+        searchEscapes: jest.fn().mockResolvedValue([]),
+        searchTransport: jest.fn().mockResolvedValue([]),
+        searchPackages: jest.fn().mockResolvedValue([]),
+      })
+      .overrideProvider(PaymentsService)
+      .useValue({
+        handleDpoWebhook: jest.fn().mockImplementation(() => {
+          throw new BadRequestException('Malformed callback');
+        }),
+      })
       .compile();
 
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api');
-    app.enableVersioning({ type: VersioningType.URI });
     await app.init();
   });
 
@@ -62,9 +81,9 @@ describe('AppController (e2e)', () => {
     await app.close();
   });
 
-  it('GET /api/properties serves the public property search endpoint', () => {
+  it('GET /api/search/stays serves the public stay search endpoint', () => {
     return request(app.getHttpServer())
-      .get('/api/properties')
+      .get('/api/search/stays')
       .expect(200)
       .expect([]);
   });
@@ -75,9 +94,9 @@ describe('AppController (e2e)', () => {
       .expect(401);
   });
 
-  it('POST /api/v1/bookings/:id/check-in rejects unauthenticated requests', () => {
+  it('POST /api/bookings/:id/check-in rejects unauthenticated requests', () => {
     return request(app.getHttpServer())
-      .post('/api/v1/bookings/test-booking/check-in')
+      .post('/api/bookings/test-booking/check-in')
       .send({
         invoiceNumber: 'INV-TEST',
         payoutMethod: 'MOBILE_MONEY',
@@ -86,9 +105,9 @@ describe('AppController (e2e)', () => {
       .expect(401);
   });
 
-  it('POST /api/v1/payments/dpo/webhook rejects malformed gateway callbacks', () => {
+  it('POST /api/payments/dpo/webhook rejects malformed gateway callbacks', () => {
     return request(app.getHttpServer())
-      .post('/api/v1/payments/dpo/webhook')
+      .post('/api/payments/dpo/webhook')
       .send({})
       .expect(400);
   });

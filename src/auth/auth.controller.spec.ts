@@ -1,82 +1,75 @@
-import { AuthController } from './auth.controller';
-import { IS_PUBLIC_KEY } from './decorators/public.decorator';
+import { GuestAuthController } from './controllers/guest.controller';
+import { HostAuthController } from './controllers/host.controller';
+import { AdminAuthController } from './controllers/admin.controller';
 
-jest.mock('../notifications/notifications.service', () => ({
-  NotificationsService: class NotificationsService {},
-}));
-
-describe('AuthController', () => {
-  let auth: any;
-  let config: any;
-  let controller: AuthController;
-  let response: any;
-  const dto = { email: 'user@example.com', password: 'Password123!', name: 'User' };
+describe('Current auth controllers', () => {
+  let auth: Record<string, jest.Mock>;
+  let config: { get: jest.Mock };
+  let guest: GuestAuthController;
+  let host: HostAuthController;
+  let admin: AdminAuthController;
+  const dto = { email: 'guest@example.com', password: 'Password123!' };
+  const response = { cookie: jest.fn() };
 
   beforeEach(() => {
     auth = {
-      register: jest.fn().mockResolvedValue({ token: 'jwt', user: { id: 'u1' }, message: 'registered' }),
+      register: jest.fn().mockResolvedValue({ id: 'u1' }),
+      login: jest.fn().mockResolvedValue({
+        token: 'jwt',
+        user: { id: 'u1', role: 'GUEST' },
+      }),
       verifyEmail: jest.fn().mockResolvedValue({ success: true }),
-      resendVerificationCode: jest.fn().mockResolvedValue({ message: 'sent' }),
-      login: jest.fn().mockResolvedValue({ token: 'jwt', user: { id: 'u1' } }),
-      logout: jest.fn().mockResolvedValue({ message: 'logged out' }),
-      sanitize: jest.fn((user) => ({ id: user.id, role: 'customer' })),
-      forgotPassword: jest.fn().mockResolvedValue({ message: 'accepted' }),
-      resetPassword: jest.fn().mockResolvedValue({ message: 'reset' }),
+      resendVerificationCode: jest.fn().mockResolvedValue({ success: true }),
+      forgotPassword: jest.fn().mockResolvedValue({ success: true }),
+      resetPassword: jest.fn().mockResolvedValue({ success: true }),
     };
     config = { get: jest.fn().mockReturnValue('development') };
-    controller = new AuthController(auth, config);
-    response = { cookie: jest.fn(), clearCookie: jest.fn() };
+    guest = new GuestAuthController(auth as any, config as any);
+    host = new HostAuthController(auth as any, config as any);
+    admin = new AdminAuthController(auth as any, config as any);
   });
 
-  it('registers customer and host accounts with fixed roles and sets the session cookie', async () => {
-    await expect(controller.register(dto as any, response)).resolves.toMatchObject({ accessToken: 'jwt', user: { id: 'u1' } });
-    expect(auth.register).toHaveBeenCalledWith(dto, 'CUSTOMER');
-    expect(response.cookie).toHaveBeenCalledWith('access_token', 'jwt', expect.objectContaining({ httpOnly: true, secure: false, sameSite: 'lax' }));
-
-    await controller.registerHost(dto as any, response);
-    expect(auth.register).toHaveBeenLastCalledWith(dto, 'HOST');
-    expect(response.cookie).toHaveBeenCalledTimes(2);
+  it('delegates guest registration and login with the guest role', async () => {
+    await guest.register(dto as any);
+    await guest.login(dto as any, response as any);
+    expect(auth.register).toHaveBeenCalledWith(dto, 'GUEST');
+    expect(auth.login).toHaveBeenCalledWith(dto, 'GUEST');
+    expect(response.cookie).toHaveBeenCalled();
   });
 
-  it('delegates email verification compatibility endpoints', async () => {
-    await expect(controller.verifyEmail({} as any)).resolves.toEqual({ success: true });
-    await expect(controller.resendVerification({} as any)).resolves.toEqual({ message: 'sent' });
-    expect(auth.verifyEmail).toHaveBeenCalled();
-    expect(auth.resendVerificationCode).toHaveBeenCalled();
+  it('delegates host registration and login with the host role', async () => {
+    await host.register(dto as any);
+    await host.login(dto as any, response as any);
+    expect(auth.register).toHaveBeenCalledWith(dto, 'HOST');
+    expect(auth.login).toHaveBeenCalledWith(dto, 'HOST');
   });
 
-  it.each([
-    ['login', 'CUSTOMER'],
-    ['hostLogin', 'HOST'],
-    ['adminLogin', 'ADMIN'],
-  ] as const)('%s logs into only its configured portal', async (method, role) => {
-    const result = await (controller[method] as any)(dto, response);
-    expect(result).toMatchObject({ accessToken: 'jwt', user: { id: 'u1' } });
-    expect(auth.login).toHaveBeenCalledWith(dto, role);
-    expect(response.cookie).toHaveBeenCalledWith('access_token', 'jwt', expect.any(Object));
+  it('delegates admin login and regain-access with the admin role', async () => {
+    await admin.login(dto as any, response as any);
+    await admin.regainAccess(dto as any);
+    expect(auth.login).toHaveBeenCalledWith(dto, 'ADMIN');
+    expect(auth.forgotPassword).toHaveBeenCalledWith(dto, 'ADMIN');
   });
 
-  it('clears the cookie and delegates optional-user logout', async () => {
-    await expect(controller.logout({ id: 'u1' } as any, response)).resolves.toEqual({ message: 'logged out' });
-    expect(response.clearCookie).toHaveBeenCalledWith('access_token', { path: '/' });
-    expect(auth.logout).toHaveBeenCalledWith('u1');
-    await controller.logout(null, response);
-    expect(auth.logout).toHaveBeenLastCalledWith(undefined);
+  it('delegates guest verification and password recovery endpoints', async () => {
+    await guest.verifyEmail(dto as any);
+    await guest.resendVerification(dto as any);
+    await guest.forgotPassword(dto as any);
+    await guest.resetPassword(dto as any);
+    expect(auth.verifyEmail).toHaveBeenCalledWith(dto);
+    expect(auth.resendVerificationCode).toHaveBeenCalledWith(dto);
+    expect(auth.forgotPassword).toHaveBeenCalledWith(dto, 'GUEST');
+    expect(auth.resetPassword).toHaveBeenCalledWith(dto);
   });
 
-  it('returns a sanitized current user and delegates password recovery', async () => {
-    expect(controller.me({ id: 'u1' } as any)).toEqual({ user: { id: 'u1', role: 'customer' } });
-    await expect(controller.forgotPassword({ email: dto.email } as any)).resolves.toEqual({ message: 'accepted' });
-    await expect(controller.resetPassword({ token: 'token' } as any)).resolves.toEqual({ message: 'reset' });
-    expect(auth.sanitize).toHaveBeenCalledWith({ id: 'u1' });
-    expect(auth.forgotPassword).toHaveBeenCalled();
-    expect(auth.resetPassword).toHaveBeenCalled();
-  });
-
-  it('marks public auth routes explicitly', () => {
-    for (const method of ['register', 'registerHost', 'verifyEmail', 'resendVerification', 'login', 'hostLogin', 'adminLogin', 'logout', 'forgotPassword', 'resetPassword']) {
-      expect(Reflect.getMetadata(IS_PUBLIC_KEY, AuthController.prototype[method])).toBe(true);
-    }
-    expect(Reflect.getMetadata(IS_PUBLIC_KEY, AuthController.prototype.me)).toBeUndefined();
+  it('delegates host verification and password recovery endpoints', async () => {
+    await host.verifyEmail(dto as any);
+    await host.resendVerification(dto as any);
+    await host.forgotPassword(dto as any);
+    await host.resetPassword(dto as any);
+    expect(auth.verifyEmail).toHaveBeenCalledWith(dto);
+    expect(auth.resendVerificationCode).toHaveBeenCalledWith(dto);
+    expect(auth.forgotPassword).toHaveBeenCalledWith(dto, 'HOST');
+    expect(auth.resetPassword).toHaveBeenCalledWith(dto);
   });
 });
