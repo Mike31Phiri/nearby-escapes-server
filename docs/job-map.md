@@ -12,7 +12,8 @@ All API routes use the `/api` prefix. Workers run in the same NestJS process.
 | `notification-events` | Booking and package code | `NotificationEventsProcessor` | Writes in-app notifications and sends email. |
 | `receipt-events` | Outbox publisher and booking code | `ReceiptEventsProcessor` | Builds the PDF and HTML receipt, then adds `send-receipt-email`. |
 | `email-events` | Receipt worker | `EmailEventsProcessor` | Sends the receipt email to the guest only. |
-| Postgres outbox | Payment worker, admin rebook | `OutboxPublisher` (polls every 2 s) | Moves `booking.status.Paid` rows to Redis. |
+| `einvoice-events` | Outbox publisher | `EinvoiceProcessor` | Creates the Zoho invoice and writes the `Invoice` or `PackageInvoice` row. |
+| Postgres outbox | Payment worker, admin rebook | `OutboxPublisher` (cron every 2 s) | Moves `booking.status.Paid` and `packageBooking.status.Paid` rows to Redis. |
 
 ## Jobs
 
@@ -38,6 +39,8 @@ All API routes use the `/api` prefix. Workers run in the same NestJS process.
 | `generate-receipt` | `receipt-events` | `{ bookingId }` | Outbox publisher (`booking.status.Paid`) and `BookingsService.checkOut` | Builds the PDF and HTML, then adds `send-receipt-email`. |
 | `send-receipt-email` | `email-events` | `{ bookingId, to, subject, html, filename, pdfBase64 }` | `ReceiptEventsProcessor` | `MailService.sendReceiptEmail` to the guest address only. |
 | `generate-package-receipt` | `receipt-events` | `{ packageBookingId, bookingRef }` | `PackagesService.confirmPaid` | Builds the package receipt and emails the guest. |
+| `create-einvoice` | `einvoice-events` | `{ bookingId }` | Outbox publisher (`booking.status.Paid`) | Reads the paid booking, creates the Zoho invoice, then writes the `Invoice` row. |
+| `create-package-einvoice` | `einvoice-events` | `{ packageBookingId }` | Outbox publisher (`packageBooking.status.Paid`) | Reads the paid package booking, creates the Zoho invoice, then writes the `PackageInvoice` row. |
 
 ## Flows
 
@@ -60,9 +63,10 @@ A simulated payment uses `booking-confirmed-notification` instead.
    - moves the booking from `PENDING` to `CONFIRMED` with `PAID` when the hold is open,
    - writes one `OutboxEvent` with `eventType = booking.status.Paid`.
    If the hold already closed, the payment becomes `LATE_UNMATCHED` with `bookingId = null` and `originalBookingId = old booking`. The booking stays `FAILED`.
-6. `OutboxPublisher` polls `OutboxEvent` every 2 seconds with `FOR UPDATE SKIP LOCKED`. It moves each `booking.status.Paid` row to Redis as `booking-confirmed-notification` and `generate-receipt`, then marks the row `PUBLISHED`.
+6. `OutboxPublisher` is a cron job. It checks `OutboxEvent` every 2 seconds with `FOR UPDATE SKIP LOCKED`. It moves each `booking.status.Paid` row to Redis as `generate-receipt` and `create-einvoice`, then marks the row `PUBLISHED`.
 7. The receipt worker builds the PDF and adds `send-receipt-email` to `email-events` with the guest email.
 8. The email worker sends the receipt to the guest only.
+9. The e-invoice worker reads the paid booking, asks Zoho to create the invoice, then writes the invoice ID, number and URL to the `Invoice` row.
 
 A duplicate or out-of-order callback finds the payment already `PAID` and stops. No second outbox row is written.
 
@@ -72,7 +76,7 @@ A duplicate or out-of-order callback finds the payment already `PAID` and stops.
 2. `POST /api/payments/:id/rebook` takes the new dates and listing. The admin claims the payment (`LATE_UNMATCHED` to `RECONCILING`), creates the new booking through the normal atomic inventory path with the original guest, then in one transaction attaches the payment (`RECONCILED`), sets the new booking `CONFIRMED` and `PAID`, and writes one `booking.status.Paid` outbox row.
 3. If inventory is gone or the link fails, the claim goes back to `LATE_UNMATCHED` and the new booking is cancelled. The admin picks other dates or refunds.
 
-Package payments follow the same path with `package-confirm-paid`, `package-confirmed-notification` and `generate-package-receipt`.
+Package payments follow the same path with `package-confirm-paid`, `generate-package-receipt` and `create-package-einvoice`. The package e-invoice worker writes to the `PackageInvoice` row.
 
 ### 3. Cancel a booking
 
@@ -111,6 +115,7 @@ Package payments follow the same path with `package-confirm-paid`, `package-conf
 - Payment settlement is one transaction: payment row, booking row and outbox row commit together.
 - Redis jobs never start from the payment code for a booking payment. The outbox publisher starts the fan-out after the commit.
 - The outbox publisher claims rows with `FOR UPDATE SKIP LOCKED`. A failed publish retries with a growing delay and is marked `FAILED` after 10 attempts.
+- The e-invoice worker skips a booking with an existing invoice row. If Zoho fails, the job throws and BullMQ retries it.
 - Job ids are stable, so a repeated publish does not add a second notification or receipt.
 
 ## Notes
