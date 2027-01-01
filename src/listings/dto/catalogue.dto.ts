@@ -334,6 +334,126 @@ export class CreateVehicleTypeDto {
   seatCapacity: number;
 }
 
+export class UpdateTransportDetailsDto {
+  @IsOptional()
+  @IsString()
+  transportTypeId?: string;
+
+  @IsOptional()
+  @IsString()
+  transportTypeName?: string;
+
+  @IsOptional()
+  @IsString()
+  vehicleTypeId?: string;
+
+  @IsOptional()
+  @IsString()
+  vehicleTypeName?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  seatCapacity?: number;
+
+  @IsOptional()
+  @IsString()
+  originName?: string;
+
+  @IsOptional()
+  @IsString()
+  destinationName?: string;
+}
+
+export class CreateStayInventoryDto {
+  @IsString()
+  @IsNotEmpty()
+  roomTypeId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  date: string;
+
+  @IsInt()
+  @Min(0)
+  availableUnits: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  rateOverride?: number;
+}
+
+export class UpdateStayInventoryDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  availableUnits?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  rateOverride?: number;
+}
+
+export class CreateEscapeInventoryDto {
+  @IsString()
+  @IsNotEmpty()
+  slotId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  date: string;
+
+  @IsInt()
+  @Min(0)
+  availableSpots: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  rateOverride?: number;
+}
+
+export class UpdateEscapeInventoryDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  availableSpots?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  rateOverride?: number;
+}
+
+export class CreateTransportInventoryDto {
+  @IsString()
+  @IsNotEmpty()
+  departureDatetime: string;
+
+  @IsInt()
+  @Min(0)
+  availableSeats: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  rateOverride?: number;
+}
+
+export class UpdateTransportInventoryDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  availableSeats?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  rateOverride?: number;
+}
+
 export class ListingQueryDto {
   @IsOptional()
   @IsIn(LISTING_TYPES)

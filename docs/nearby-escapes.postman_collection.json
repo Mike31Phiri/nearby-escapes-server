@@ -7,6 +7,858 @@
   },
   "item": [
     {
+      "name": "Host listings",
+      "item": [
+        {
+          "name": "Create listing (root row, DRAFT)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"STAY\",\n  \"title\": \"Kafue River Glass Chalet\",\n  \"city\": \"Kafue\",\n  \"currencyCode\": \"ZMW\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "var b = pm.response.json(); if (b && b.id) { pm.collectionVariables.set('listingId', b.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Patch listing (root row)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Kafue River Glass Chalet\",\n  \"city\": \"Kafue\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stay: create room type",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Standard Room\",\n  \"maxGuests\": 2,\n  \"baseRate\": 240000,\n  \"currencyCode\": \"ZMW\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/stay/room-types",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "stay",
+                "room-types"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "var b = pm.response.json(); if (b && b.id) { pm.collectionVariables.set('roomTypeId', b.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stay: patch room type",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Standard Room\",\n  \"maxGuests\": 2,\n  \"baseRate\": 250000\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/stay/room-types/{{roomTypeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "stay",
+                "room-types",
+                "{{roomTypeId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stay: create inventory row",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roomTypeId\": \"{{roomTypeId}}\",\n  \"date\": \"2027-01-15\",\n  \"availableUnits\": 3\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/stay/inventory",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "stay",
+                "inventory"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "var b = pm.response.json(); if (b && b.id) { pm.collectionVariables.set('stayInventoryId', b.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stay: patch inventory row",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"availableUnits\": 2,\n  \"rateOverride\": 220000\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/stay/inventory/{{stayInventoryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "stay",
+                "inventory",
+                "{{stayInventoryId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stay: create rate type",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roomTypeId\": \"{{roomTypeId}}\",\n  \"inventoryId\": \"{{stayInventoryId}}\",\n  \"minGuests\": 1,\n  \"maxGuests\": 2,\n  \"baseRate\": 240000,\n  \"qualifyingPeople\": 4,\n  \"discountRate\": 15,\n  \"isPercent\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/stay/rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "stay",
+                "rates"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "var b = pm.response.json(); if (b && b.id) { pm.collectionVariables.set('stayRateId', b.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stay: patch rate type",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"baseRate\": 245000,\n  \"discountRate\": 10\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/stay/rates/{{stayRateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "stay",
+                "rates",
+                "{{stayRateId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Escape: create slot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startTime\": \"07:00\",\n  \"endTime\": \"11:00\",\n  \"maxSpots\": 8\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/escape/slots",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "escape",
+                "slots"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "var b = pm.response.json(); if (b && b.id) { pm.collectionVariables.set('slotId', b.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Escape: patch slot",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startTime\": \"07:00\",\n  \"endTime\": \"11:30\",\n  \"maxSpots\": 10\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/escape/slots/{{slotId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "escape",
+                "slots",
+                "{{slotId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Escape: create inventory row",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"slotId\": \"{{slotId}}\",\n  \"date\": \"2027-01-15\",\n  \"availableSpots\": 8\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/escape/inventory",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "escape",
+                "inventory"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "var b = pm.response.json(); if (b && b.id) { pm.collectionVariables.set('escapeInventoryId', b.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Escape: patch inventory row",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"availableSpots\": 6,\n  \"rateOverride\": 50000\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/escape/inventory/{{escapeInventoryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "escape",
+                "inventory",
+                "{{escapeInventoryId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Escape: create rate type",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"slotId\": \"{{slotId}}\",\n  \"inventoryId\": \"{{escapeInventoryId}}\",\n  \"minGuests\": 1,\n  \"maxGuests\": 8,\n  \"baseRate\": 45000,\n  \"qualifyingPeople\": 4,\n  \"discountRate\": 15,\n  \"isPercent\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/escape/rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "escape",
+                "rates"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "var b = pm.response.json(); if (b && b.id) { pm.collectionVariables.set('escapeRateId', b.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Escape: patch rate type",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"baseRate\": 48000,\n  \"discountRate\": 10\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/escape/rates/{{escapeRateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "escape",
+                "rates",
+                "{{escapeRateId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transport: patch transport row",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"originName\": \"Lusaka Intercity Terminus\",\n  \"destinationName\": \"Livingstone Main Bus Terminal\",\n  \"transportTypeName\": \"Intercity Coach\",\n  \"vehicleTypeName\": \"Executive Coach\",\n  \"seatCapacity\": 48\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/transport",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "transport"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transport: create inventory row",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"departureDatetime\": \"2027-01-15T06:00:00\",\n  \"availableSeats\": 48\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/transport/inventory",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "transport",
+                "inventory"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "var b = pm.response.json(); if (b && b.id) { pm.collectionVariables.set('transportInventoryId', b.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transport: patch inventory row",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"availableSeats\": 40,\n  \"rateOverride\": 35000\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/transport/inventory/{{transportInventoryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "transport",
+                "inventory",
+                "{{transportInventoryId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transport: create rate type",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"inventoryId\": \"{{transportInventoryId}}\",\n  \"minGuests\": 1,\n  \"maxGuests\": 48,\n  \"baseRate\": 35000,\n  \"qualifyingPeople\": 10,\n  \"discountRate\": 10,\n  \"isPercent\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/transport/rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "transport",
+                "rates"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "var b = pm.response.json(); if (b && b.id) { pm.collectionVariables.set('transportRateId', b.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transport: patch rate type",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"baseRate\": 36000,\n  \"discountRate\": 5\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/host/listings/{{listingId}}/transport/rates/{{transportRateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "host",
+                "listings",
+                "{{listingId}}",
+                "transport",
+                "rates",
+                "{{transportRateId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Search",
       "item": [
         {
@@ -1082,6 +1934,38 @@
     },
     {
       "key": "packageBookingRef",
+      "value": ""
+    },
+    {
+      "key": "roomTypeId",
+      "value": ""
+    },
+    {
+      "key": "stayInventoryId",
+      "value": ""
+    },
+    {
+      "key": "stayRateId",
+      "value": ""
+    },
+    {
+      "key": "slotId",
+      "value": ""
+    },
+    {
+      "key": "escapeInventoryId",
+      "value": ""
+    },
+    {
+      "key": "escapeRateId",
+      "value": ""
+    },
+    {
+      "key": "transportInventoryId",
+      "value": ""
+    },
+    {
+      "key": "transportRateId",
       "value": ""
     }
   ]

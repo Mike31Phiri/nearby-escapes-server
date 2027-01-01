@@ -45,6 +45,36 @@ On booking routes, `:id` accepts the booking id or the booking reference.
 
 ## Listings
 
+### Host listing chain
+
+These routes write the creation chain table by table. All of them use a host token and only work on the host's own listing. None of them change `status`. A new listing starts as `DRAFT` and stays as it is.
+
+| Step | Method | Path | Table |
+| --- | --- | --- | --- |
+| Listings | POST | `/host/listings` | `listings` plus the stay, escape or transport row. Keep `status` as saved. |
+| Listings | PATCH | `/host/listings/:id` | `listings` (`title`, `city`, `currencyCode`). |
+| Stay | POST | `/host/listings/:id/stay/room-types` | `RoomType` (`name`, `maxGuests`, `baseRate`, `currencyCode?`). |
+| Stay | PATCH | `/host/listings/:id/stay/room-types/:roomTypeId` | `RoomType`. |
+| Stay | POST | `/host/listings/:id/stay/inventory` | `StayInventory` (`roomTypeId`, `date`, `availableUnits`, `rateOverride?`). |
+| Stay | PATCH | `/host/listings/:id/stay/inventory/:inventoryId` | `StayInventory`. |
+| Stay | POST | `/host/listings/:id/stay/rates` | `StayRateType` (`roomTypeId`, `inventoryId?`, guest tiers). |
+| Stay | PATCH | `/host/listings/:id/stay/rates/:rateId` | `StayRateType`. |
+| Escape | POST | `/host/listings/:id/escape/slots` | `EscapeSlot` (`startTime`, `endTime`, `maxSpots`). |
+| Escape | PATCH | `/host/listings/:id/escape/slots/:slotId` | `EscapeSlot`. |
+| Escape | POST | `/host/listings/:id/escape/inventory` | `EscapeInventory` (`slotId`, `date`, `availableSpots`, `rateOverride?`). |
+| Escape | PATCH | `/host/listings/:id/escape/inventory/:inventoryId` | `EscapeInventory`. |
+| Escape | POST | `/host/listings/:id/escape/rates` | `EscapeRateType` (`slotId`, `inventoryId?`, guest tiers). |
+| Escape | PATCH | `/host/listings/:id/escape/rates/:rateId` | `EscapeRateType`. |
+| Transport | PATCH | `/host/listings/:id/transport` | `Transport` (`originName`, `destinationName`, `transportTypeName`, `vehicleTypeName`, `seatCapacity`). |
+| Transport | POST | `/host/listings/:id/transport/inventory` | `TransportInventory` (`departureDatetime`, `availableSeats`, `rateOverride?`). |
+| Transport | PATCH | `/host/listings/:id/transport/inventory/:inventoryId` | `TransportInventory`. |
+| Transport | POST | `/host/listings/:id/transport/rates` | `TransportRateType` (`inventoryId?`, guest tiers). |
+| Transport | PATCH | `/host/listings/:id/transport/rates/:rateId` | `TransportRateType`. |
+
+Prices on these routes are whole ngwee. Repeat `roomTypeId` or `inventoryId` or `date` gives 409.
+
+### Older listing routes
+
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | GET | `/listings` | Public | Search listings. |
