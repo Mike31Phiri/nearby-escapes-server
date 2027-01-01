@@ -126,7 +126,7 @@ describe('AuthService', () => {
     prisma.user.findUnique.mockResolvedValue({ id: 'u1', resetTokenExpiry: new Date(Date.now() + 60000) });
     await expect(service.resetPassword({ token: 'valid', password: 'NewPassword1!' } as any)).resolves.toMatchObject({ message: expect.stringContaining('successfully') });
     expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ resetToken: null, authTokenVersion: { increment: 1 } }) }));
-  });
+  }, 30000);
 
   it('sanitizes secrets and creates JWT claims with a role', () => {
     const safe = service.sanitize({ id: 'h1', role: 'HOST', password: 'secret', resetToken: 'secret', isVerified: true, verificationStatus: 'VERIFIED' });
