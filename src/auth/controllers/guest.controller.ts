@@ -22,7 +22,7 @@ import { VerifyEmailDto } from '../dto/verify-email.dto';
 const COOKIE_NAME = 'access_token';
 
 @ApiTags('Auth - Guest')
-@Controller('auth/guest')
+@Controller('auth')
 export class GuestAuthController {
   constructor(
     private authService: AuthService,
