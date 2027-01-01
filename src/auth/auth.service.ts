@@ -36,6 +36,10 @@ export class AuthService {
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
+    if (existing && (existing.isVerified || existing.verificationStatus === 'VERIFIED')) {
+      throw new ConflictException('An account with this email already exists and is verified. Please log in.');
+    }
+
     const hashed = await bcrypt.hash(dto.password, 10);
     const verificationCode = this.generateVerificationCode();
     const verificationCodeExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
@@ -43,9 +47,6 @@ export class AuthService {
     
     let user;
     if (existing) {
-      if (existing.isVerified || existing.verificationStatus === 'VERIFIED') {
-        throw new ConflictException('An account with this email already exists and is verified. Please log in.');
-      }
 
       // User did not complete verification and returned to register again:
       // Overwrite current info except email, and issue a fresh verification code

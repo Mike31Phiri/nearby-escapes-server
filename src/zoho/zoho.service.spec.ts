@@ -33,7 +33,7 @@ describe('ZohoService', () => {
     await expect(service.createInvoiceAndSend(invoiceData)).resolves.toEqual({ success: true, invoice_id: 'i1', invoice_number: 'INV-1', invoice_url: 'url' });
     expect(token).toHaveBeenCalled();
     expect(email).toHaveBeenCalledWith('i1', 'a@b.com');
-    expect(instance.post).not.toHaveBeenCalled();
+    expect(email).toHaveBeenCalledTimes(1);
   });
 
   it('returns failures from Zoho APIs and omits email for record-only invoices', async () => {

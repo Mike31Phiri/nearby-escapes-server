@@ -10,7 +10,7 @@ describe('ReviewsService', () => {
   };
   beforeEach(() => {
     prisma = {
-      property: { findUnique: jest.fn() }, booking: { findUnique: jest.fn() },
+      listing: { findUnique: jest.fn() }, booking: { findUnique: jest.fn() },
       review: { findUnique: jest.fn(), create: jest.fn(), findMany: jest.fn() },
     };
     service = new ReviewsService(prisma);
@@ -21,7 +21,7 @@ describe('ReviewsService', () => {
   });
 
   it('creates and formats a review for an existing property', async () => {
-    prisma.property.findUnique.mockResolvedValue({ id: 'p1' });
+    prisma.listing.findUnique.mockResolvedValue({ id: 'p1' });
     prisma.review.findUnique.mockResolvedValue(null);
     prisma.review.create.mockResolvedValue(review);
     await expect(service.create('u1', { propertyId: 'p1', rating: 5, text: 'Great' } as any)).resolves.toMatchObject({
@@ -30,12 +30,12 @@ describe('ReviewsService', () => {
   });
 
   it('rejects a missing property', async () => {
-    prisma.property.findUnique.mockResolvedValue(null);
+    prisma.listing.findUnique.mockResolvedValue(null);
     await expect(service.create('u1', { propertyId: 'p1', rating: 5 } as any)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('validates booking ownership and completion before review creation', async () => {
-    prisma.property.findUnique.mockResolvedValue({ id: 'p1' });
+    prisma.listing.findUnique.mockResolvedValue({ id: 'p1' });
     prisma.booking.findUnique.mockResolvedValue({ guestId: 'u2', status: 'COMPLETED' });
     await expect(service.create('u1', { propertyId: 'p1', bookingRef: 'b1', rating: 5 } as any)).rejects.toBeInstanceOf(BadRequestException);
     prisma.booking.findUnique.mockResolvedValue({ guestId: 'u1', status: 'PENDING' });
@@ -43,18 +43,18 @@ describe('ReviewsService', () => {
   });
 
   it('lists reviews by property and rejects an unknown property', async () => {
-    prisma.property.findUnique.mockResolvedValue({ id: 'p1' });
+    prisma.listing.findUnique.mockResolvedValue({ id: 'p1' });
     prisma.review.findMany.mockResolvedValue([review]);
     await expect(service.findByProperty('p1')).resolves.toMatchObject([{ id: 'r1', guestName: 'Ada' }]);
-    prisma.property.findUnique.mockResolvedValue(null);
+    prisma.listing.findUnique.mockResolvedValue(null);
     await expect(service.findByProperty('missing')).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('supports the listing alias and lists a user review with property labels', async () => {
-    prisma.property.findUnique.mockResolvedValue({ id: 'p1' });
+    prisma.listing.findUnique.mockResolvedValue({ id: 'p1' });
     prisma.review.findMany.mockResolvedValue([review]);
     await expect(service.findByListing('p1')).resolves.toHaveLength(1);
-    prisma.review.findMany.mockResolvedValue([{ ...review, property: { name: 'Lake House' } }]);
+    prisma.review.findMany.mockResolvedValue([{ ...review, property: { title: 'Lake House' } }]);
     await expect(service.findByUser('u1')).resolves.toMatchObject([{ propertyName: 'Lake House', listingName: 'Lake House' }]);
   });
 });

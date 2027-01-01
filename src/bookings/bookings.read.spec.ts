@@ -5,7 +5,7 @@ describe('BookingsService read methods', () => {
   let prisma: any;
   let service: BookingsService;
   beforeEach(() => {
-    prisma = { booking: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() }, packageBooking: { findMany: jest.fn().mockResolvedValue([]) } };
+    prisma = { booking: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() }, packageBooking: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() } };
     service = new BookingsService(prisma);
   });
 
