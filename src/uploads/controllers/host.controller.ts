@@ -29,12 +29,12 @@ export class HostUploadsController {
     return { stayId, images };
   }
 
-  @Post('experience/:experienceId/images')
+  @Post('escape/:escapeId/images')
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FilesInterceptor('files', 10))
-  async uploadExperience(@Param('experienceId') experienceId: string, @UploadedFiles() files: Express.Multer.File[]) {
-    const images = await this.uploads.addExperienceImages(experienceId, files.map((f) => ({ buffer: f.buffer, originalname: f.originalname, mimetype: f.mimetype })));
-    return { experienceId, images };
+  async uploadEscape(@Param('escapeId') escapeId: string, @UploadedFiles() files: Express.Multer.File[]) {
+    const images = await this.uploads.addEscapeImages(escapeId, files.map((f) => ({ buffer: f.buffer, originalname: f.originalname, mimetype: f.mimetype })));
+    return { escapeId, images };
   }
 
   @Post('transport/:transportId/images')
@@ -50,9 +50,9 @@ export class HostUploadsController {
     return this.uploads.deleteStayImage(stayId, decodeURIComponent(url));
   }
 
-  @Delete('experience/:experienceId/images')
-  deleteExperience(@Param('experienceId') experienceId: string, @Query('url') url: string) {
-    return this.uploads.deleteExperienceImage(experienceId, decodeURIComponent(url));
+  @Delete('escape/:escapeId/images')
+  deleteEscape(@Param('escapeId') escapeId: string, @Query('url') url: string) {
+    return this.uploads.deleteEscapeImage(escapeId, decodeURIComponent(url));
   }
 
   @Delete('transport/:transportId/images')
