@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -26,7 +27,9 @@ import {
   PACKAGE_PAYMENT_FAILED_EVENT,
   PAYMENT_FAILED_EVENT,
   PAYMENT_LATE_EVENT,
-} from '../outbox/outbox.service';
+  PAYMENT_REFUNDED_EVENT,
+} from '../outbox/outbox.events';
+import { BookingsService } from '../bookings/bookings.service';
 
 const PROVIDER_ALIASES: Record<string, GatewayName> = {
   dpo: 'DPO',
@@ -60,6 +63,7 @@ export class PaymentsService {
     private mtn: MtnMoneyService,
     private eskrow: EskrowService,
     private packages: PackagesService,
+    private bookings: BookingsService,
   ) {}
 
   createDpoPaymentToken(user: User, dto: CreateTokenDto) {
@@ -490,6 +494,172 @@ export class PaymentsService {
         },
       });
     });
+  }
+
+  /**
+   * Rebooks a late payment on its failed booking. The booking service checks
+   * inventory availability, subtracts it, then patches the booking, payment,
+   * notifications and outbox row in one transaction.
+   */
+  rebookLatePayment(paymentId: string, adminId: string) {
+    return this.assertLatePayment(paymentId).then((payment) =>
+      this.bookings.rebookExistingBooking(
+        payment.originalBookingId!,
+        payment.id,
+        adminId,
+      ),
+    );
+  }
+
+  /**
+   * Refunds a late payment instead of rebooking it. The payment is marked
+   * REFUNDED, the failed booking gets its refund metadata, the guest gets one
+   * notice and the outbox records the refund. The inventory is already back
+   * because the hold expired.
+   */
+  async refundLatePayment(paymentId: string, adminId: string, reason?: string) {
+    const payment = await this.assertLatePayment(paymentId);
+    const trimmedReason = reason?.trim() || null;
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.payment.findUniqueOrThrow({
+        where: { id: payment.id },
+        select: {
+          id: true,
+          status: true,
+          bookingId: true,
+          originalBookingId: true,
+          reconciliationStatus: true,
+          amount: true,
+        },
+      });
+
+      if (
+        current.status !== 'PAID' ||
+        current.bookingId ||
+        current.originalBookingId !== payment.originalBookingId ||
+        current.reconciliationStatus !== 'LATE_UNMATCHED'
+      ) {
+        throw new ConflictException(
+          'The payment changed while it was being refunded. Reload it.',
+        );
+      }
+
+      const now = new Date();
+      const claimed = await tx.payment.updateMany({
+        where: {
+          id: payment.id,
+          status: 'PAID',
+          bookingId: null,
+          reconciliationStatus: 'LATE_UNMATCHED',
+        },
+        data: {
+          status: 'REFUNDED',
+          reconciliationStatus: 'REFUNDED',
+          reconciledAt: now,
+          reconciledBy: adminId,
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new ConflictException(
+          'The payment changed while it was being refunded. Reload it.',
+        );
+      }
+
+      const booking = await tx.booking.findUnique({
+        where: { id: payment.originalBookingId! },
+        select: {
+          id: true,
+          bookingRef: true,
+          guestId: true,
+          status: true,
+          paymentStatus: true,
+        },
+      });
+
+      if (booking) {
+        await tx.booking.update({
+          where: { id: booking.id },
+          data: {
+            paymentStatus: 'REFUNDED',
+            refundAmount: current.amount,
+          },
+        });
+        await tx.notification.create({
+          data: {
+            userId: booking.guestId,
+            type: 'SYSTEM',
+            title: `Late payment refunded — ${booking.bookingRef}`,
+            description:
+              `Your payment of ZMW ${(current.amount / 100).toFixed(2)} arrived after the hold expired and has been refunded.` +
+              `${trimmedReason ? ` Reason: ${trimmedReason}.` : ''}` +
+              ' The amount will reflect in 5-7 business days.',
+            actionUrl: `/trips/${booking.bookingRef}`,
+            actionLabel: 'View Booking',
+            metadata: {
+              bookingRef: booking.bookingRef,
+              paymentId: payment.id,
+              refundAmount: current.amount,
+              ...(trimmedReason ? { reason: trimmedReason } : {}),
+            },
+          },
+        });
+      }
+
+      await tx.outboxEvent.create({
+        data: {
+          eventType: PAYMENT_REFUNDED_EVENT,
+          aggregateId: payment.originalBookingId!,
+          payload: {
+            paymentId: payment.id,
+            bookingId: payment.originalBookingId,
+            refundAmount: current.amount,
+          },
+        },
+      });
+
+      return booking;
+    });
+
+    return {
+      success: true,
+      paymentId: payment.id,
+      bookingId: payment.originalBookingId,
+      bookingRef: result?.bookingRef ?? null,
+      status: 'REFUNDED',
+      paymentStatus: 'REFUNDED',
+      refundAmount: payment.amount,
+      reconciliationStatus: 'REFUNDED',
+      reconciledBy: adminId,
+    };
+  }
+
+  private async assertLatePayment(paymentId: string) {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+      select: {
+        id: true,
+        status: true,
+        bookingId: true,
+        originalBookingId: true,
+        reconciliationStatus: true,
+        amount: true,
+      },
+    });
+    if (!payment) throw new NotFoundException('Payment not found');
+    if (payment.status !== 'PAID') {
+      throw new BadRequestException('Only a successful payment can be reconciled');
+    }
+    if (
+      payment.reconciliationStatus !== 'LATE_UNMATCHED' ||
+      payment.bookingId ||
+      !payment.originalBookingId
+    ) {
+      throw new ConflictException(
+        'This payment is not waiting for late payment reconciliation',
+      );
+    }
+    return payment;
   }
 
   /** Payments an admin must review because the hold had closed. */

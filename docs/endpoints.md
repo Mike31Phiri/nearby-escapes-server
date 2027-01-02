@@ -239,7 +239,8 @@ Host routes use a host token.
 | POST | `/payments/mtn/callback` | Public | MTN MoMo result callback. |
 | POST | `/payments/eskrow/callback` | Public | Eskrow result callback. |
 | GET | `/payments/late` | Admin | List late, unattached successful payments for review. |
-| POST | `/payments/:id/rebook` | Admin | Rebook a late payment on a new booking with new dates and listing. |
+| POST | `/payments/:id/rebook` | Admin | Rebook the failed booking on a late payment. The server checks and takes inventory, patches the booking and payment, writes guest and host notifications and writes the paid outbox row. |
+| POST | `/payments/:id/refund` | Admin | Refund a late payment instead of rebooking it. Optional body: `{ reason? }`. |
 
 ## Reviews
 

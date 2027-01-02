@@ -315,7 +315,7 @@ describe('All active HTTP endpoints', () => {
 
   it('inventories every active controller route', () => {
     // The three SSE stream routes are skipped, so they are not in this count.
-    expect(cases).toHaveLength(159);
+    expect(cases).toHaveLength(161);
   });
 
   it.each(cases)(

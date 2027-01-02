@@ -5,6 +5,7 @@ import {
   PACKAGE_PAYMENT_FAILED_EVENT,
   PAYMENT_FAILED_EVENT,
   PAYMENT_LATE_EVENT,
+  PAYMENT_REFUNDED_EVENT,
 } from '../outbox/outbox.service';
 
 jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
@@ -17,6 +18,7 @@ describe('PaymentsService', () => {
   let mtn: any;
   let eskrow: any;
   let packages: any;
+  let bookings: any;
   let service: PaymentsService;
   const user = {
     id: 'u1',
@@ -59,6 +61,7 @@ describe('PaymentsService', () => {
         findUnique: jest.fn(),
         create: jest.fn().mockResolvedValue({}),
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       packagePayment: {
         findUniqueOrThrow: jest.fn(),
@@ -111,6 +114,7 @@ describe('PaymentsService', () => {
       }),
     };
     packages = { confirmPaid: jest.fn().mockResolvedValue(undefined) };
+    bookings = { rebookExistingBooking: jest.fn().mockResolvedValue({ success: true }) };
     service = new PaymentsService(
       { get: jest.fn().mockReturnValue('') } as any,
       prisma,
@@ -119,6 +123,7 @@ describe('PaymentsService', () => {
       mtn,
       eskrow,
       packages,
+      bookings,
     );
     jest.clearAllMocks();
   });
@@ -336,6 +341,104 @@ describe('PaymentsService', () => {
       await service.settleCallback({ transToken: 't1', status: 'SUCCESSFUL' });
 
       expect(packages.confirmPaid).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('late payment reconciliation', () => {
+    const latePayment = {
+      id: 'pay-late',
+      status: 'PAID',
+      bookingId: null,
+      originalBookingId: 'b1',
+      reconciliationStatus: 'LATE_UNMATCHED',
+      amount: 10000,
+    };
+
+    it('rebooks a late payment on its failed booking through the booking service', async () => {
+      prisma.payment.findUnique = jest.fn().mockResolvedValue(latePayment);
+
+      await expect(service.rebookLatePayment('pay-late', 'admin-1')).resolves.toEqual({ success: true });
+
+      expect(bookings.rebookExistingBooking).toHaveBeenCalledWith('b1', 'pay-late', 'admin-1');
+    });
+
+    it('rejects a payment that is not waiting for reconciliation', async () => {
+      prisma.payment.findUnique = jest.fn().mockResolvedValue({
+        ...latePayment,
+        reconciliationStatus: 'RECONCILED',
+      });
+
+      await expect(service.rebookLatePayment('pay-late', 'admin-1')).rejects.toMatchObject({
+        status: 409,
+      });
+      expect(bookings.rebookExistingBooking).not.toHaveBeenCalled();
+    });
+
+    it('refunds a late payment, updates the booking, writes one guest notice and one outbox row', async () => {
+      prisma.payment.findUnique = jest.fn().mockResolvedValue(latePayment);
+      tx.payment.findUniqueOrThrow.mockResolvedValue(latePayment);
+      tx.payment.updateMany.mockResolvedValue({ count: 1 });
+      tx.booking.findUnique.mockResolvedValue({
+        id: 'b1',
+        bookingRef: 'NE-1',
+        guestId: 'u1',
+        status: 'FAILED',
+        paymentStatus: 'UNPAID',
+      });
+
+      await expect(
+        service.refundLatePayment('pay-late', 'admin-1', 'Hold expired'),
+      ).resolves.toMatchObject({
+        success: true,
+        paymentId: 'pay-late',
+        bookingId: 'b1',
+        bookingRef: 'NE-1',
+        status: 'REFUNDED',
+        paymentStatus: 'REFUNDED',
+        refundAmount: 10000,
+      });
+
+      expect(tx.payment.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'pay-late',
+          status: 'PAID',
+          bookingId: null,
+          reconciliationStatus: 'LATE_UNMATCHED',
+        },
+        data: expect.objectContaining({
+          status: 'REFUNDED',
+          reconciliationStatus: 'REFUNDED',
+          reconciledBy: 'admin-1',
+        }),
+      });
+      expect(tx.booking.update).toHaveBeenCalledWith({
+        where: { id: 'b1' },
+        data: { paymentStatus: 'REFUNDED', refundAmount: 10000 },
+      });
+      expect(tx.notification.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          userId: 'u1',
+          type: 'SYSTEM',
+          title: 'Late payment refunded — NE-1',
+          metadata: expect.objectContaining({ paymentId: 'pay-late', refundAmount: 10000, reason: 'Hold expired' }),
+        }),
+      });
+      expect(tx.outboxEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          eventType: PAYMENT_REFUNDED_EVENT,
+          aggregateId: 'b1',
+        }),
+      });
+    });
+
+    it('rejects a second refund when the payment already changed', async () => {
+      prisma.payment.findUnique = jest.fn().mockResolvedValue(latePayment);
+      tx.payment.findUniqueOrThrow.mockResolvedValue({ ...latePayment, status: 'REFUNDED' });
+
+      await expect(service.refundLatePayment('pay-late', 'admin-1')).rejects.toMatchObject({
+        status: 409,
+      });
+      expect(tx.payment.updateMany).not.toHaveBeenCalled();
     });
   });
 

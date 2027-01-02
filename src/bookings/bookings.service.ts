@@ -29,6 +29,7 @@ import {
   toGuestBookingItem,
   toGuestPackageBookingItem,
 } from './bookings.mapper';
+import { BOOKING_PAID_EVENT } from '../outbox/outbox.events';
 
 const BOOKING_REFERENCE_LOCK_KEY = 94721531;
 const HOLD_WINDOW_MS = 10 * 60 * 1000;
@@ -1076,6 +1077,7 @@ export class BookingsService {
           OR: [{ id: bookingId }, { bookingRef: bookingId }],
         },
         include: {
+          property: { select: { title: true } },
           stayBooking: { include: { stayInventory: true } },
           experienceBooking: true,
           transportBooking: true,
@@ -1215,7 +1217,12 @@ export class BookingsService {
 
           const confirmed = await tx.booking.updateMany({
             where: { id: booking.id, status: 'FAILED', paymentStatus: 'UNPAID' },
-            data: { status: 'CONFIRMED', paymentStatus: 'PAID', expiresAt: null },
+            data: {
+              status: 'CONFIRMED',
+              paymentStatus: 'PAID',
+              expiresAt: null,
+              refundAmount: 0,
+            },
           });
           if (confirmed.count !== 1) {
             throw new ConflictException(
@@ -1243,11 +1250,35 @@ export class BookingsService {
             );
           }
 
+          const listingName =
+            booking.property?.title || booking.bookingRef;
+          await tx.notification.createMany({
+            data: [
+              {
+                userId: booking.guestId,
+                type: 'BOOKING_CONFIRMED',
+                title: `Booking Confirmed — ${booking.bookingRef}`,
+                description: `Your booking at ${listingName} is confirmed. Your receipt is on its way.`,
+                actionUrl: `/trips/${booking.bookingRef}`,
+                actionLabel: 'View Trip Receipt',
+                metadata: { bookingRef: booking.bookingRef },
+              },
+              {
+                userId: booking.hostId,
+                type: 'BOOKING_CONFIRMED',
+                title: `Booking Confirmed — ${listingName}`,
+                description: `Booking ${booking.bookingRef} is confirmed and paid. Your payout follows after checkout.`,
+                actionUrl: '/host/bookings',
+                actionLabel: 'View Bookings',
+                metadata: { bookingRef: booking.bookingRef },
+              },
+            ],
+          });
           await tx.outboxEvent.create({
             data: {
-              eventType: 'booking.status.Paid',
+              eventType: BOOKING_PAID_EVENT,
               aggregateId: booking.id,
-              payload: { bookingId: booking.id },
+              payload: { bookingId: booking.id, paymentId: payment.id },
             },
           });
         });

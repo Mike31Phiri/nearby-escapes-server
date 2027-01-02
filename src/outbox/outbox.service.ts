@@ -9,18 +9,25 @@ import {
   RECEIPT_GENERATION_JOB,
 } from '../queues/queues.constants';
 
-/** A booking became PAID. */
-export const BOOKING_PAID_EVENT = 'booking.status.Paid';
-/** A booking payment failed. */
-export const PAYMENT_FAILED_EVENT = 'payment.status.Failed';
-/** A booking payment arrived after its hold closed. */
-export const PAYMENT_LATE_EVENT = 'payment.status.Late';
-/** A package booking became PAID. */
-export const PACKAGE_PAID_EVENT = 'packageBooking.status.Paid';
-/** A package payment failed. */
-export const PACKAGE_PAYMENT_FAILED_EVENT = 'payment.status.PackageFailed';
-/** A package payment arrived after its hold closed. */
-export const PACKAGE_PAYMENT_LATE_EVENT = 'payment.status.PackageLate';
+import {
+  BOOKING_PAID_EVENT,
+  PACKAGE_PAID_EVENT,
+  PACKAGE_PAYMENT_FAILED_EVENT,
+  PACKAGE_PAYMENT_LATE_EVENT,
+  PAYMENT_FAILED_EVENT,
+  PAYMENT_LATE_EVENT,
+  PAYMENT_REFUNDED_EVENT,
+} from './outbox.events';
+
+export {
+  BOOKING_PAID_EVENT,
+  PACKAGE_PAID_EVENT,
+  PACKAGE_PAYMENT_FAILED_EVENT,
+  PACKAGE_PAYMENT_LATE_EVENT,
+  PAYMENT_FAILED_EVENT,
+  PAYMENT_LATE_EVENT,
+  PAYMENT_REFUNDED_EVENT,
+} from './outbox.events';
 
 const MAX_ATTEMPTS = 10;
 
@@ -135,6 +142,7 @@ export class OutboxService {
         return;
       case PAYMENT_FAILED_EVENT:
       case PAYMENT_LATE_EVENT:
+      case PAYMENT_REFUNDED_EVENT:
       case PACKAGE_PAYMENT_FAILED_EVENT:
       case PACKAGE_PAYMENT_LATE_EVENT:
         // The payment service writes the notification row in its own

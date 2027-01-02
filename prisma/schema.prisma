@@ -943,6 +943,7 @@ enum PaymentReconciliation {
   RECONCILING
   LATE_UNMATCHED
   RECONCILED
+  REFUNDED
 }
 
 enum CancellationPolicy {

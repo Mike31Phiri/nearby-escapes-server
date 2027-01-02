@@ -55,7 +55,7 @@ All API routes use the `/api` prefix. Workers run in the same NestJS process.
    - if the booking status is not `FAILED`, `CANCELLED` or `EXPIRED`: booking `CONFIRMED` and `PAID`,
    - one notification row for the guest and one for the host,
    - one `booking.status.Paid` outbox row.
-5. If the timeout cron already set the booking `FAILED`: payment `bookingId = null`, `originalBookingId = old booking`, `reconciliationStatus = LATE_UNMATCHED`, one late notification row for the guest, one `payment.status.Late` outbox row. An admin rebooks it with `POST /api/payments/:id/rebook`.
+5. If the timeout cron already set the booking `FAILED`: payment `bookingId = null`, `originalBookingId = old booking`, `reconciliationStatus = LATE_UNMATCHED`, one late notification row for the guest, one `payment.status.Late` outbox row. An admin rebooks it with `POST /api/admin/payments/:id/rebook` or refunds it with `POST /api/admin/payments/:id/refund`.
 
 ### 4. Outbox fan-out
 
