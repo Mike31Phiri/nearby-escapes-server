@@ -34,6 +34,12 @@ describe('Notifications controllers', () => {
     expect(calls.getUnreadCount).toHaveBeenCalledWith('u1');
   });
 
+  it('opens the server-sent events stream for the signed-in user', () => {
+    controller.stream(user);
+
+    expect(calls.stream).toHaveBeenCalledWith('u1');
+  });
+
   it('delegates read, read-all, and dismiss actions', async () => {
     await controller.markRead(user, 'n1');
     await controller.markAllRead(user);

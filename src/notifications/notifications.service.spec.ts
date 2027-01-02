@@ -42,6 +42,37 @@ describe('NotificationsService', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('delivers each pending notification once and marks it delivered', async () => {
+    prisma.notification.findMany.mockResolvedValue([
+      {
+        id: 'n1',
+        type: 'BOOKING_CONFIRMED',
+        title: 'Booking Confirmed',
+        description: 'Paid',
+        createdAt: new Date('2027-01-02T10:00:00.000Z'),
+        isRead: false,
+      },
+    ]);
+    prisma.notification.updateMany.mockResolvedValue({ count: 1 });
+
+    const first = await service.deliverPending('u1');
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ id: 'n1', type: 'booking_confirmed' });
+    expect(prisma.notification.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 'u1', deliveredAt: null, deletedAt: null },
+      }),
+    );
+    expect(prisma.notification.updateMany).toHaveBeenCalledWith({
+      where: { id: 'n1', deliveredAt: null },
+      data: { deliveredAt: expect.any(Date) },
+    });
+
+    // Another stream already claimed the row, so this call sends nothing.
+    prisma.notification.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.deliverPending('u1')).resolves.toEqual([]);
+  });
+
   it('returns paginated notifications and unread counts', async () => {
     const createdAt = new Date();
     prisma.notification.findMany.mockResolvedValue([

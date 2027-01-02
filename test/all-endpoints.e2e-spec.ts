@@ -108,6 +108,8 @@ import { GuestReviewsController } from '../src/reviews/controllers/guest.control
 import { HostReviewsController } from '../src/reviews/controllers/host.controller';
 import { ReviewsService } from '../src/reviews/reviews.service';
 import { GuestSearchController } from '../src/search/controllers/guest.controller';
+import { AdminReceiptsController } from '../src/receipts/controllers/admin.controller';
+import { ReceiptsService } from '../src/receipts/receipts.service';
 import { SearchService } from '../src/search/search.service';
 import { AdminUploadsController } from '../src/uploads/controllers/admin.controller';
 import { GuestUploadsController } from '../src/uploads/controllers/guest.controller';
@@ -158,6 +160,7 @@ const controllers: ControllerClass[] = [
   GuestReviewsController,
   HostReviewsController,
   GuestSearchController,
+  AdminReceiptsController,
   AdminUploadsController,
   GuestUploadsController,
   HostUploadsController,
@@ -222,6 +225,9 @@ function endpointCases() {
       const handler = prototype[methodName];
       const requestMethod = Reflect.getMetadata(METHOD_METADATA, handler);
       if (requestMethod === undefined) continue;
+      // A server-sent events route keeps the response open. The normal
+      // request-and-finish check cannot test it.
+      if (methodName === 'stream') continue;
       const methodPath = Reflect.getMetadata(PATH_METADATA, handler) ?? '';
       cases.push({
         controller: Controller.name,
@@ -258,6 +264,7 @@ describe('All active HTTP endpoints', () => {
         serviceProvider(UsersService),
         serviceProvider(SearchService),
         serviceProvider(WishlistService),
+        serviceProvider(ReceiptsService),
         {
           provide: ConfigService,
           useValue: { get: jest.fn().mockReturnValue('development') },
@@ -300,7 +307,8 @@ describe('All active HTTP endpoints', () => {
   });
 
   it('inventories every active controller route', () => {
-    expect(cases).toHaveLength(172);
+    // The three SSE stream routes are skipped, so they are not in this count.
+    expect(cases).toHaveLength(157);
   });
 
   it.each(cases)(

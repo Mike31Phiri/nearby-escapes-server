@@ -1,5 +1,11 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  MessageEvent,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Observable } from 'rxjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
 import { NotificationType } from '@prisma/client';
@@ -338,6 +344,58 @@ export class NotificationsService {
   // ────────────────────────────────────────────────────────────────────────────
   //  REST service methods (consumed by controller)
   // ────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Server-sent events stream for one user. It checks the Notification table
+   * for rows that were not delivered yet. Each row is claimed with one
+   * conditional update, so two open streams never send the same row twice.
+   * A delivered row has deliveredAt set and is skipped from then on.
+   */
+  stream(userId: string): Observable<MessageEvent> {
+    return new Observable<MessageEvent>((subscriber) => {
+      let stopped = false;
+      const poll = async () => {
+        if (stopped) return;
+        try {
+          const pending = await this.deliverPending(userId);
+          for (const item of pending) {
+            subscriber.next({ type: 'notification', data: item });
+          }
+        } catch (err: any) {
+          this.logger.error(
+            `Notification stream poll failed for ${userId}: ${err?.message}`,
+          );
+        }
+      };
+      void poll();
+      const timer = setInterval(() => void poll(), 2000);
+      return () => {
+        stopped = true;
+        clearInterval(timer);
+      };
+    });
+  }
+
+  /**
+   * Claims undelivered notifications for one user and marks them delivered.
+   * Returns only the rows this call claimed, so each row is sent once.
+   */
+  async deliverPending(userId: string) {
+    const rows = await this.prisma.notification.findMany({
+      where: { userId, deliveredAt: null, deletedAt: null },
+      orderBy: { createdAt: 'asc' },
+      take: 50,
+    });
+    const delivered: ReturnType<NotificationsService['serialize']>[] = [];
+    for (const row of rows) {
+      const claim = await this.prisma.notification.updateMany({
+        where: { id: row.id, deliveredAt: null },
+        data: { deliveredAt: new Date() },
+      });
+      if (claim.count === 1) delivered.push(this.serialize(row, userId));
+    }
+    return delivered;
+  }
 
   async getUserNotifications(
     userId: string,

@@ -409,6 +409,18 @@ export class BookingsService {
           });
         }
 
+        // Soft-write the payment row with the booking in the same transaction.
+        // The payment service later updates this one row. A booking never has
+        // two payment rows.
+        await tx.payment.create({
+          data: {
+            bookingId: createdBooking.id,
+            userId: guestUserId!,
+            amount,
+            status: 'UNPAID',
+          },
+        });
+
         return tx.booking.findUniqueOrThrow({
           where: { id: createdBooking.id },
           include: BOOKING_RESPONSE_INCLUDE,

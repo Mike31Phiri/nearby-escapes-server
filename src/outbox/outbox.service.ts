@@ -4,17 +4,7 @@ import { Queue } from 'bullmq';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  BOOKING_CONFIRMED_NOTIFICATION_JOB,
-  EINVOICE_CREATE_JOB,
-  EINVOICE_EVENTS_QUEUE,
-  NOTIFICATION_EVENTS_QUEUE,
-  PACKAGE_EINVOICE_CREATE_JOB,
-  PACKAGE_CONFIRMED_NOTIFICATION_JOB,
-  PACKAGE_PAYMENT_FAILED_JOB,
-  PACKAGE_PAYMENT_LATE_JOB,
   PACKAGE_RECEIPT_GENERATION_JOB,
-  PAYMENT_FAILED_JOB,
-  PAYMENT_LATE_JOB,
   RECEIPT_EVENTS_QUEUE,
   RECEIPT_GENERATION_JOB,
 } from '../queues/queues.constants';
@@ -41,12 +31,8 @@ export class OutboxService {
 
   constructor(
     private readonly prisma: PrismaService,
-    @InjectQueue(NOTIFICATION_EVENTS_QUEUE)
-    private readonly notificationQueue: Queue,
     @InjectQueue(RECEIPT_EVENTS_QUEUE)
     private readonly receiptQueue: Queue,
-    @InjectQueue(EINVOICE_EVENTS_QUEUE)
-    private readonly einvoiceQueue: Queue,
   ) {}
 
   /**
@@ -68,8 +54,7 @@ export class OutboxService {
    * Moves PENDING rows to Redis. The OutboxPublisher cron job calls this every
    * 2 seconds. One row is claimed with SKIP LOCKED, so two publishers never
    * send the same row. After a successful add the row is marked PUBLISHED.
-   * Job ids also match the old fixed ids, so a retry of the same event is
-   * safe.
+   * Job ids are stable, so a retry of the same event is safe.
    */
   async publishPending(limit = 25): Promise<number> {
     if (this.publishing) return 0;
@@ -122,80 +107,38 @@ export class OutboxService {
     return sent;
   }
 
+  /**
+   * The receipt worker is the only consumer. It writes the receipt row, builds
+   * the PDF, uploads it to S3 and marks the row AVAILABLE. The email cron then
+   * sends the file. Notification rows are written in the payment transaction,
+   * so this fan-out adds no notification jobs.
+   */
   private async dispatch(
     eventType: string,
     aggregateId: string,
-    payload: unknown,
+    _payload: unknown,
   ): Promise<void> {
     switch (eventType) {
       case BOOKING_PAID_EVENT:
-        // TESTING: notification queue disabled. Re-enable this add call when
-        // notification jobs are needed again.
-        // await this.notificationQueue.add(
-        //   BOOKING_CONFIRMED_NOTIFICATION_JOB,
-        //   { bookingId: aggregateId },
-        //   { jobId: `booking-confirmed-notification-${aggregateId}` },
-        // );
         await this.receiptQueue.add(
           RECEIPT_GENERATION_JOB,
           { bookingId: aggregateId },
           { jobId: `receipt-${aggregateId}` },
         );
-        await this.einvoiceQueue.add(
-          EINVOICE_CREATE_JOB,
-          { bookingId: aggregateId },
-          { jobId: `einvoice-${aggregateId}` },
-        );
-        return;
-      case PAYMENT_FAILED_EVENT:
-        // TESTING: notification queue disabled.
-        // await this.notificationQueue.add(
-        //   PAYMENT_FAILED_JOB,
-        //   { bookingId: aggregateId },
-        //   { jobId: `failed-notification-${aggregateId}` },
-        // );
-        return;
-      case PAYMENT_LATE_EVENT:
-        // TESTING: notification queue disabled.
-        // await this.notificationQueue.add(
-        //   PAYMENT_LATE_JOB,
-        //   { bookingId: aggregateId },
-        //   { jobId: `late-payment-${aggregateId}` },
-        // );
         return;
       case PACKAGE_PAID_EVENT:
-        // TESTING: notification queue disabled.
-        // await this.notificationQueue.add(
-        //   PACKAGE_CONFIRMED_NOTIFICATION_JOB,
-        //   { packageBookingId: aggregateId },
-        //   { jobId: `package-confirmed-notification-${aggregateId}` },
-        // );
         await this.receiptQueue.add(
           PACKAGE_RECEIPT_GENERATION_JOB,
           { packageBookingId: aggregateId },
           { jobId: `package-receipt-${aggregateId}` },
         );
-        await this.einvoiceQueue.add(
-          PACKAGE_EINVOICE_CREATE_JOB,
-          { packageBookingId: aggregateId },
-          { jobId: `package-einvoice-${aggregateId}` },
-        );
         return;
+      case PAYMENT_FAILED_EVENT:
+      case PAYMENT_LATE_EVENT:
       case PACKAGE_PAYMENT_FAILED_EVENT:
-        // TESTING: notification queue disabled.
-        // await this.notificationQueue.add(
-        //   PACKAGE_PAYMENT_FAILED_JOB,
-        //   { packageBookingId: aggregateId },
-        //   { jobId: `package-failed-notification-${aggregateId}` },
-        // );
-        return;
       case PACKAGE_PAYMENT_LATE_EVENT:
-        // TESTING: notification queue disabled.
-        // await this.notificationQueue.add(
-        //   PACKAGE_PAYMENT_LATE_JOB,
-        //   { packageBookingId: aggregateId },
-        //   { jobId: `package-late-payment-${aggregateId}` },
-        // );
+        // The payment service writes the notification row in its own
+        // transaction. Nothing else to add here.
         return;
       default:
         this.logger.warn(`Outbox: skip unknown event type ${eventType}`);
