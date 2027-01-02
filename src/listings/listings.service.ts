@@ -184,6 +184,7 @@ export class ListingsService {
       location: listing.city,
       currencyCode: listing.currencyCode,
       currency: listing.currencyCode,
+      images: Array.isArray(listing.images) ? listing.images : [],
       status: listing.status,
       isDraft: listing.status === 'DRAFT',
       createdAt: listing.createdAt,

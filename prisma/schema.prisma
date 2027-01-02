@@ -80,6 +80,7 @@ model Listing {
   city              String
   currencyCode      String            @default("ZMW") @db.Char(3)
   status            ListingStatus     @default(DRAFT)
+  images            String[]          @default([])
   createdAt         DateTime          @default(now())
   partner           Partner           @relation(fields: [partnerId], references: [id])
   stay              Stay?

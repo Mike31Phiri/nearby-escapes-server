@@ -214,6 +214,7 @@ function endpointCases() {
     method: string;
     httpMethod: string;
     url: string;
+    expectedStatus?: number;
   }> = [];
 
   for (const Controller of controllers) {
@@ -229,11 +230,17 @@ function endpointCases() {
       // request-and-finish check cannot test it.
       if (methodName === 'stream') continue;
       const methodPath = Reflect.getMetadata(PATH_METADATA, handler) ?? '';
+      // Multipart listing upload routes use a validation pipe that rejects a
+      // request with no image files.
+      const multipartUpload =
+        Controller === HostUploadsController &&
+        ['uploadListing', 'uploadStay', 'uploadEscape', 'uploadTransport'].includes(methodName);
       cases.push({
         controller: Controller.name,
         method: methodName,
         httpMethod: httpMethods[requestMethod],
         url: normalizeRoute(controllerPath, methodPath),
+        ...(multipartUpload ? { expectedStatus: 400 } : {}),
       });
     }
   }
@@ -308,12 +315,12 @@ describe('All active HTTP endpoints', () => {
 
   it('inventories every active controller route', () => {
     // The three SSE stream routes are skipped, so they are not in this count.
-    expect(cases).toHaveLength(157);
+    expect(cases).toHaveLength(159);
   });
 
   it.each(cases)(
     '$controller.$method $httpMethod /api$url',
-    async ({ httpMethod, url }) => {
+    async ({ httpMethod, url, expectedStatus }) => {
       const requestBuilder = request(app.getHttpServer())[httpMethod](
         `/api${url}`,
       );
@@ -321,6 +328,11 @@ describe('All active HTTP endpoints', () => {
         httpMethod === 'get'
           ? await requestBuilder.query({ test: 'value' })
           : await requestBuilder.send({ test: 'value' });
+
+      if (expectedStatus) {
+        expect(response.status).toBe(expectedStatus);
+        return;
+      }
 
       expect(response.status).toBeGreaterThanOrEqual(200);
       expect(response.status).toBeLessThan(300);

@@ -272,12 +272,14 @@ Host routes use a host token.
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | POST | `/uploads/avatar` | Guest | Upload an avatar. |
-| POST | `/uploads/stay/:stayId/images` | Host, Admin | Upload stay images. |
-| DELETE | `/uploads/stay/:stayId/images` | Host, Admin | Delete stay images. |
-| POST | `/uploads/experience/:experienceId/images` | Host, Admin | Upload experience images. |
-| DELETE | `/uploads/experience/:experienceId/images` | Host, Admin | Delete experience images. |
-| POST | `/uploads/transport/:transportId/images` | Host, Admin | Upload transport images. |
-| DELETE | `/uploads/transport/:transportId/images` | Host, Admin | Delete transport images. |
+| POST | `/uploads/listing/:listingId/images` | Host | Validate images, upload them to S3, then save their URLs on the listing. |
+| DELETE | `/uploads/listing/:listingId/images` | Host | Remove an image URL from the listing and delete the S3 file. |
+| POST | `/uploads/stay/:stayId/images` | Host | Upload stay images to S3, then save them on the listing. |
+| DELETE | `/uploads/stay/:stayId/images` | Host | Delete stay images. |
+| POST | `/uploads/escape/:escapeId/images` | Host | Upload escape images to S3, then save them on the listing. |
+| DELETE | `/uploads/escape/:escapeId/images` | Host | Delete escape images. |
+| POST | `/uploads/transport/:transportId/images` | Host | Upload transport images to S3, then save them on the listing. |
+| DELETE | `/uploads/transport/:transportId/images` | Host | Delete transport images. |
 | DELETE | `/uploads/:key` | Guest | Delete an uploaded file. |
 
 ## Other
