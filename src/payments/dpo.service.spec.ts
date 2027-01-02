@@ -1,11 +1,6 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import axios from 'axios';
 import { DpoService } from './dpo.service';
-import {
-  BOOKING_PAID_EVENT,
-  PAYMENT_FAILED_EVENT,
-  PAYMENT_LATE_EVENT,
-} from '../outbox/outbox.service';
 
 jest.mock('@nestjs/bullmq', () => ({ InjectQueue: () => () => undefined }));
 jest.mock('../notifications/notifications.service', () => ({ NotificationsService: class {} }));
@@ -22,9 +17,17 @@ describe('DpoService', () => {
 
   beforeEach(() => {
     tx = {
-      payment: { findUniqueOrThrow: jest.fn(), update: jest.fn().mockResolvedValue({}) },
-      booking: { updateMany: jest.fn(), findUnique: jest.fn() },
-      outboxEvent: { create: jest.fn().mockResolvedValue({}) },
+      booking: { update: jest.fn().mockResolvedValue({}) },
+      payment: {
+        findUnique: jest.fn(),
+        create: jest.fn().mockResolvedValue({}),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      packagePayment: {
+        findUnique: jest.fn(),
+        create: jest.fn().mockResolvedValue({}),
+        update: jest.fn().mockResolvedValue({}),
+      },
     };
     prisma = {
       booking: { findUnique: jest.fn(), update: jest.fn() },
@@ -50,93 +53,54 @@ describe('DpoService', () => {
     await expect(service.createPaymentToken(user, { bookingRef: 'b1', customer: { name: 'Ada', phone: '' } } as any)).rejects.toThrow('Only the booking guest');
   });
 
-  it('requires an existing transaction and an authorized caller to verify payment', async () => {
-    await expect(service.verifyPayment('missing', user)).rejects.toBeInstanceOf(NotFoundException);
-    prisma.payment.findFirst.mockResolvedValue({ booking: { guestId: 'u2', bookingRef: 'R1' } });
-    await expect(service.verifyPayment('t1', user)).rejects.toBeInstanceOf(ForbiddenException);
-  });
+  it('saves the token on the existing payment row in one transaction and never resets a paid payment', async () => {
+    prisma.booking.findUnique.mockResolvedValue({ id: 'b1', guestId: 'u1', status: 'PENDING', paymentStatus: 'UNPAID', expiresAt: new Date(Date.now() + 60_000), amount: 1000, currency: 'ZMW' });
+    (axios.post as jest.Mock).mockResolvedValue({ data: { transToken: 'tok1' } });
+    tx.payment.findUnique.mockResolvedValue({ id: 'pay1', status: 'UNPAID' });
 
-  it('processes a valid callback directly and rejects a missing transaction token', async () => {
-    await expect(service.handleCallback({})).rejects.toBeInstanceOf(BadRequestException);
-    prisma.payment.findFirst.mockResolvedValue(null);
-    prisma.packagePayment.findFirst.mockResolvedValue(null);
-    await expect(service.handleCallback({ transToken: 't1', status: 'SUCCESSFUL' })).resolves.toBeUndefined();
-    expect(prisma.payment.findFirst).toHaveBeenCalledWith({ where: { providerRef: 't1' } });
-  });
+    const result = await service.createPaymentToken(user, { bookingRef: 'NE-1', customer: { name: 'Ada Banda', phone: '0977' } } as any);
 
-  it('ignores callbacks for unknown transactions and rejects malformed payloads', async () => {
-    await expect(service.processCallback({})).rejects.toBeInstanceOf(BadRequestException);
-    prisma.payment.findFirst.mockResolvedValue(null);
-    prisma.packagePayment.findFirst.mockResolvedValue(null);
-    await expect(service.processCallback({ transToken: 'unknown', status: 'FAILED' })).resolves.toBeUndefined();
-    expect(axios.post).not.toHaveBeenCalled();
-  });
-
-  it('writes the payment, confirms the booking and records one outbox event in one transaction', async () => {
-    prisma.payment.findFirst.mockResolvedValue({ id: 'pay1', bookingId: 'b1' });
-    tx.payment.findUniqueOrThrow.mockResolvedValue({ id: 'pay1', status: 'UNPAID', bookingId: 'b1' });
-    tx.booking.updateMany.mockResolvedValue({ count: 1 });
-    await service.processCallback({ transToken: 't1', status: 'SUCCESSFUL' });
-
-    expect(tx.payment.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'PAID' }) }));
-    expect(tx.booking.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: 'b1', status: 'PENDING' }),
-      data: expect.objectContaining({ status: 'CONFIRMED', paymentStatus: 'PAID' }),
-    }));
-    expect(tx.outboxEvent.create).toHaveBeenCalledTimes(1);
-    expect(tx.outboxEvent.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        eventType: BOOKING_PAID_EVENT,
-        aggregateId: 'b1',
-      }),
-    });
-  });
-
-  it('records one outbox event for a failed payment and no job', async () => {
-    prisma.payment.findFirst.mockResolvedValue({ id: 'pay1', bookingId: 'b1' });
-    tx.payment.findUniqueOrThrow.mockResolvedValue({ id: 'pay1', status: 'UNPAID', bookingId: 'b1' });
-    await service.processCallback({ transToken: 't1', status: 'FAILED' });
-
-    expect(tx.payment.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED' }) }));
-    expect(tx.outboxEvent.create).toHaveBeenCalledTimes(1);
-    expect(tx.outboxEvent.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        eventType: PAYMENT_FAILED_EVENT,
-        aggregateId: 'b1',
-      }),
-    });
-  });
-
-  it('marks a payment late and unattached when the hold already closed', async () => {
-    prisma.payment.findFirst.mockResolvedValue({ id: 'pay1', bookingId: 'b1' });
-    tx.payment.findUniqueOrThrow.mockResolvedValue({ id: 'pay1', status: 'UNPAID', bookingId: 'b1' });
-    tx.booking.updateMany.mockResolvedValue({ count: 0 });
-    tx.booking.findUnique.mockResolvedValue({ status: 'EXPIRED', paymentStatus: 'UNPAID' });
-    await service.processCallback({ transToken: 't1', status: 'SUCCESSFUL' });
-
-    expect(tx.payment.update).toHaveBeenCalledWith({
+    expect(result).toMatchObject({ success: true, transToken: 'tok1' });
+    expect(tx.booking.update).toHaveBeenCalledWith({ where: { bookingRef: 'NE-1' }, data: { transToken: 'tok1' } });
+    expect(tx.payment.create).not.toHaveBeenCalled();
+    expect(tx.payment.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'pay1' },
-      data: expect.objectContaining({
-        bookingId: null,
-        originalBookingId: 'b1',
-        reconciliationStatus: 'LATE_UNMATCHED',
-      }),
-    });
-    expect(tx.outboxEvent.create).toHaveBeenCalledTimes(1);
-    expect(tx.outboxEvent.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        eventType: PAYMENT_LATE_EVENT,
-        aggregateId: 'b1',
-      }),
-    });
+      data: expect.objectContaining({ providerRef: 'tok1', provider: 'DPO', status: 'UNPAID' }),
+    }));
+
+    tx.payment.update.mockClear();
+    tx.payment.findUnique.mockResolvedValue({ id: 'pay1', status: 'PAID' });
+    await service.createPaymentToken(user, { bookingRef: 'NE-1', customer: { name: 'Ada Banda', phone: '0977' } } as any);
+    expect(tx.payment.update).not.toHaveBeenCalled();
   });
 
-  it('ignores a duplicate successful callback for a paid payment', async () => {
-    prisma.payment.findFirst.mockResolvedValue({ id: 'pay1', bookingId: 'b1' });
-    tx.payment.findUniqueOrThrow.mockResolvedValue({ id: 'pay1', status: 'PAID', bookingId: 'b1' });
-    await service.processCallback({ transToken: 't1', status: 'SUCCESSFUL' });
+  it('requires an existing transaction and an authorized caller to verify the token', async () => {
+    await expect(service.verifyToken('missing', user)).rejects.toBeInstanceOf(NotFoundException);
+    prisma.payment.findFirst.mockResolvedValue({ booking: { guestId: 'u2', bookingRef: 'R1' } });
+    await expect(service.verifyToken('t1', user)).rejects.toBeInstanceOf(ForbiddenException);
+  });
 
-    expect(tx.booking.updateMany).not.toHaveBeenCalled();
-    expect(tx.outboxEvent.create).not.toHaveBeenCalled();
+  it('returns the gateway verification result without settling it', async () => {
+    prisma.payment.findFirst.mockResolvedValue({ booking: { guestId: 'u1', bookingRef: 'R1' } });
+    (axios.post as jest.Mock).mockResolvedValue({ data: { result: '000', transactionStatus: 'SUCCESSFUL' } });
+
+    const check = await service.verifyToken('t1', user);
+
+    expect(check).toMatchObject({ completed: true, transToken: 't1', bookingRef: 'R1' });
+  });
+
+  it('marks a failed gateway verify as not completed', async () => {
+    prisma.payment.findFirst.mockResolvedValue({ booking: { guestId: 'u1', bookingRef: 'R1' } });
+    (axios.post as jest.Mock).mockResolvedValue({ data: { result: '900' } });
+
+    const check = await service.verifyToken('t1', user);
+
+    expect(check.completed).toBe(false);
+  });
+
+  it('turns a DPO verify error into a bad request', async () => {
+    prisma.payment.findFirst.mockResolvedValue({ booking: { guestId: 'u1', bookingRef: 'R1' } });
+    (axios.post as jest.Mock).mockRejectedValue(new Error('down'));
+    await expect(service.verifyToken('t1', user)).rejects.toBeInstanceOf(BadRequestException);
   });
 });

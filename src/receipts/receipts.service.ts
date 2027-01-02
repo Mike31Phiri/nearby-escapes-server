@@ -1,5 +1,19 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { MailService } from '../mail/mail.service';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Prisma, ReceiptStatus } from '@prisma/client';
+import { Queue } from 'bullmq';
+import { PrismaService } from '../prisma/prisma.service';
+import { S3Service } from '../uploads/s3.service';
+import {
+  PACKAGE_RECEIPT_GENERATION_JOB,
+  RECEIPT_EVENTS_QUEUE,
+  RECEIPT_GENERATION_JOB,
+} from '../queues/queues.constants';
 import {
   GeneratedReceipt,
   RECEIPT_COMPANY,
@@ -57,15 +71,28 @@ interface ReceiptPackageBookingSource {
   payment?: ReceiptPaymentSource | null;
 }
 
+const RECEIPT_STATUSES: ReceiptStatus[] = [
+  'PENDING',
+  'PROCESSING',
+  'AVAILABLE',
+  'FAILED',
+];
+
 /**
- * Receipt generation service.
- * Accepts a ReceiptPayload, builds the HTML email receipt and a PDF copy with pdfkit.
+ * Receipt service.
+ * Builds the receipt HTML and PDF, writes the Receipt row before work starts,
+ * uploads the PDF to S3 and sets the row AVAILABLE or FAILED. The email cron
+ * in the mail module sends each AVAILABLE row once.
  */
 @Injectable()
 export class ReceiptsService {
   private readonly logger = new Logger(ReceiptsService.name);
 
-  constructor(private readonly mail: MailService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly s3: S3Service,
+    @InjectQueue(RECEIPT_EVENTS_QUEUE) private readonly receiptQueue: Queue,
+  ) {}
 
   company(): ReceiptCompany {
     return RECEIPT_COMPANY;
@@ -187,21 +214,253 @@ export class ReceiptsService {
     };
   }
 
-  /** Generate the receipt and email it to the guest with the PDF attached. */
-  async sendReceipt(payload: ReceiptPayload): Promise<GeneratedReceipt> {
-    const receipt = await this.generateReceipt(payload);
-    if (!payload.guestEmail) {
+  private metadata(payload: ReceiptPayload) {
+    return {
+      amount: payload.amount,
+      currency: payload.currency,
+      guestEmail: payload.guestEmail,
+      guestName: payload.guestName,
+      propertyName: payload.propertyName,
+      bookingRef: payload.bookingRef,
+    } as Prisma.InputJsonValue;
+  }
+
+  /**
+   * Receipt worker path for one paid booking.
+   * 1. Writes the Receipt row with metadata (status PENDING) before work.
+   * 2. Builds the HTML and PDF.
+   * 3. Uploads the PDF to S3.
+   * 4. Sets the row AVAILABLE with the S3 key and URL, or FAILED on error.
+   * A row that is already AVAILABLE is skipped, so a repeated job adds nothing.
+   */
+  async generateAndStoreBooking(
+    bookingId: string,
+  ): Promise<ReceiptStatus | 'SKIPPED'> {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        guest: true,
+        property: true,
+        payment: true,
+        stayBooking: true,
+        experienceBooking: true,
+        transportBooking: true,
+      },
+    });
+    if (!booking || booking.paymentStatus !== 'PAID') {
       this.logger.warn(
-        `Receipt ${payload.receiptNo} generated but no guest email is available to send it.`,
+        `Skipping receipt for booking ${bookingId}: not paid or not found.`,
       );
-      return receipt;
+      return 'SKIPPED';
     }
-    await this.mail.sendReceiptEmail(
-      payload.guestEmail,
-      `Your receipt for ${payload.propertyName} (${payload.bookingRef})`,
-      receipt.html,
-      { filename: receipt.filename, content: receipt.pdf },
+
+    const payload = this.buildBookingPayload(booking);
+    const subject = `Your receipt for ${payload.propertyName} (${payload.bookingRef})`;
+    const row = await this.ensureReceiptRow('bookingId', bookingId, payload, subject);
+    if (row.status === 'AVAILABLE' && row.s3Key) return row.status;
+
+    await this.prisma.receipt.update({
+      where: { id: row.id },
+      data: {
+        status: 'PROCESSING',
+        attempts: { increment: 1 },
+        lastError: null,
+        recipientEmail: payload.guestEmail,
+        recipientName: payload.guestName,
+        subject,
+        metadata: this.metadata(payload),
+      },
+    });
+
+    try {
+      const generated = await this.generateReceipt(payload);
+      const upload = await this.s3.upload(generated.pdf, generated.filename, {
+        folder: 'receipts',
+        contentType: 'application/pdf',
+        customKey: `receipts/${payload.receiptNo}.pdf`,
+      });
+      await this.prisma.receipt.update({
+        where: { id: row.id },
+        data: {
+          status: 'AVAILABLE',
+          s3Key: upload.key,
+          s3Url: upload.url,
+          filename: generated.filename,
+          html: generated.html,
+          lastError: null,
+        },
+      });
+      this.logger.log(`Receipt ${payload.receiptNo} uploaded to S3.`);
+      return 'AVAILABLE';
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Unknown receipt error';
+      await this.prisma.receipt.update({
+        where: { id: row.id },
+        data: { status: 'FAILED', lastError: message.slice(0, 500) },
+      });
+      this.logger.error(
+        `Receipt ${payload.receiptNo} failed: ${message}`,
+      );
+      throw err;
+    }
+  }
+
+  /** Receipt worker path for one paid package booking. */
+  async generateAndStorePackage(
+    packageBookingId: string,
+  ): Promise<ReceiptStatus | 'SKIPPED'> {
+    const booking = await this.prisma.packageBooking.findUnique({
+      where: { id: packageBookingId },
+      include: { guest: true, package: true, payment: true },
+    });
+    if (!booking || booking.paymentStatus !== 'PAID') {
+      this.logger.warn(
+        `Skipping package receipt for ${packageBookingId}: not paid or not found.`,
+      );
+      return 'SKIPPED';
+    }
+
+    const payload = this.buildPackagePayload(booking);
+    const subject = `Your receipt for ${payload.propertyName} (${payload.bookingRef})`;
+    const row = await this.ensureReceiptRow(
+      'packageBookingId',
+      packageBookingId,
+      payload,
+      subject,
     );
-    return receipt;
+    if (row.status === 'AVAILABLE' && row.s3Key) return row.status;
+
+    await this.prisma.receipt.update({
+      where: { id: row.id },
+      data: {
+        status: 'PROCESSING',
+        attempts: { increment: 1 },
+        lastError: null,
+        recipientEmail: payload.guestEmail,
+        recipientName: payload.guestName,
+        subject,
+        metadata: this.metadata(payload),
+      },
+    });
+
+    try {
+      const generated = await this.generateReceipt(payload);
+      const upload = await this.s3.upload(generated.pdf, generated.filename, {
+        folder: 'receipts',
+        contentType: 'application/pdf',
+        customKey: `receipts/${payload.receiptNo}.pdf`,
+      });
+      await this.prisma.receipt.update({
+        where: { id: row.id },
+        data: {
+          status: 'AVAILABLE',
+          s3Key: upload.key,
+          s3Url: upload.url,
+          filename: generated.filename,
+          html: generated.html,
+          lastError: null,
+        },
+      });
+      this.logger.log(`Package receipt ${payload.receiptNo} uploaded to S3.`);
+      return 'AVAILABLE';
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Unknown receipt error';
+      await this.prisma.receipt.update({
+        where: { id: row.id },
+        data: { status: 'FAILED', lastError: message.slice(0, 500) },
+      });
+      this.logger.error(
+        `Package receipt ${payload.receiptNo} failed: ${message}`,
+      );
+      throw err;
+    }
+  }
+
+  /**
+   * Finds the one receipt row for a booking, or writes it before processing.
+   * The unique index on bookingId (or packageBookingId) stops a second row.
+   */
+  private async ensureReceiptRow(
+    key: 'bookingId' | 'packageBookingId',
+    id: string,
+    payload: ReceiptPayload,
+    subject: string,
+  ) {
+    const existing = await this.prisma.receipt.findUnique({
+      where: key === 'bookingId' ? { bookingId: id } : { packageBookingId: id },
+    });
+    if (existing) return existing;
+
+    try {
+      return await this.prisma.receipt.create({
+        data: {
+          ...(key === 'bookingId' ? { bookingId: id } : { packageBookingId: id }),
+          receiptNo: payload.receiptNo,
+          bookingRef: payload.bookingRef,
+          recipientEmail: payload.guestEmail,
+          recipientName: payload.guestName,
+          subject,
+          filename: `receipt-${payload.bookingRef}.pdf`,
+          status: 'PENDING',
+          metadata: this.metadata(payload),
+        },
+      });
+    } catch (err: unknown) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        const raced = await this.prisma.receipt.findUnique({
+          where:
+            key === 'bookingId' ? { bookingId: id } : { packageBookingId: id },
+        });
+        if (raced) return raced;
+      }
+      throw err;
+    }
+  }
+
+  /** Admin list of receipts, newest first, with an optional status filter. */
+  async listReceipts(status?: string) {
+    const where =
+      status && (RECEIPT_STATUSES as string[]).includes(status.toUpperCase())
+        ? { status: status.toUpperCase() as ReceiptStatus }
+        : {};
+    return this.prisma.receipt.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  /**
+   * Admin regeneration. It resets the row and adds one receipt job with a new
+   * job id, so BullMQ runs the work again. A row already in progress conflicts.
+   */
+  async regenerate(id: string) {
+    const row = await this.prisma.receipt.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Receipt not found');
+    if (row.status === 'PROCESSING') {
+      throw new ConflictException('Receipt is already in progress.');
+    }
+    const updated = await this.prisma.receipt.update({
+      where: { id },
+      data: { status: 'PENDING', lastError: null, emailedAt: null },
+    });
+    const isPackage = Boolean(row.packageBookingId);
+    await this.receiptQueue.add(
+      isPackage ? PACKAGE_RECEIPT_GENERATION_JOB : RECEIPT_GENERATION_JOB,
+      isPackage
+        ? { packageBookingId: row.packageBookingId }
+        : { bookingId: row.bookingId },
+      { jobId: `receipt-regen-${row.id}-${Date.now()}` },
+    );
+    return {
+      success: true,
+      message: 'Receipt regeneration queued.',
+      data: updated,
+    };
   }
 }

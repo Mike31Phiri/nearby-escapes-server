@@ -1,4 +1,5 @@
-import { Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Controller, Delete, Get, HttpCode, HttpStatus, MessageEvent, Param, Patch, Post, Query, Sse, UseGuards } from '@nestjs/common';
+import type { Observable } from 'rxjs';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -23,6 +24,12 @@ export class AdminNotificationsController {
   @Get('unread-count')
   unreadCount(@CurrentUser() user: User) {
     return this.notifications.getUnreadCount(user.id);
+  }
+
+  @Get('stream')
+  @Sse()
+  stream(@CurrentUser() user: User): Observable<MessageEvent> {
+    return this.notifications.stream(user.id);
   }
 
   @Patch(':id/read')

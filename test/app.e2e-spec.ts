@@ -113,4 +113,22 @@ describe('AppController (e2e)', () => {
       .send({})
       .expect(401);
   });
+
+  it('GET /api/admin/receipts is restricted to authenticated administrators', () => {
+    return request(app.getHttpServer())
+      .get('/api/admin/receipts')
+      .expect(401);
+  });
+
+  it('POST /api/admin/receipts/:id/regenerate is restricted to authenticated administrators', () => {
+    return request(app.getHttpServer())
+      .post('/api/admin/receipts/test-receipt/regenerate')
+      .expect(401);
+  });
+
+  it('GET /api/notifications/stream requires a signed-in user', () => {
+    return request(app.getHttpServer())
+      .get('/api/notifications/stream')
+      .expect(401);
+  });
 });

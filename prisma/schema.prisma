@@ -382,6 +382,7 @@ model Booking {
   originalPayments               Payment[]          @relation("OriginalBookingPayments")
   payout                         Payout?
   invoice                        Invoice?
+  receipt                        Receipt?
   disputes                       Dispute[]
   packageBooking                 PackageBooking?    @relation(fields: [packageBookingId], references: [id], onDelete: Cascade)
   packageInclusion               PackageInclusion?  @relation(fields: [packageInclusionId], references: [id], onDelete: SetNull)
@@ -633,6 +634,7 @@ model PackageBooking {
   bookings      Booking[]
   payment       PackagePayment?
   invoice       PackageInvoice?
+  receipt       Receipt?
 
   @@index([guestId, status, createdAt])
   @@index([packageId, status])
@@ -721,7 +723,52 @@ model Notification {
   actionLabel String?
   deletedAt   DateTime?
   metadata    Json?
+  // Set once the server-sent events stream delivered this row to the user.
+  // A delivered row is never sent again.
+  deliveredAt DateTime?
   user        User             @relation(fields: [userId], references: [id])
+
+  @@index([userId, deliveredAt])
+}
+
+/// One receipt job row for a paid booking or package booking. The receipt
+/// worker writes the row with status PENDING before it builds and uploads the
+/// PDF. S3 upload success sets AVAILABLE; a failure sets FAILED. The email
+/// cron sends each AVAILABLE row once and sets emailedAt.
+model Receipt {
+  id               String          @id @default(uuid())
+  bookingId        String?         @unique
+  packageBookingId String?         @unique
+  receiptNo        String
+  bookingRef       String
+  recipientEmail   String?
+  recipientName    String?
+  subject          String?
+  filename         String?
+  html             String?         @db.Text
+  s3Key            String?
+  s3Url            String?
+  status           ReceiptStatus   @default(PENDING)
+  attempts         Int             @default(0)
+  lastError        String?
+  emailedAt        DateTime?
+  emailAttempts    Int             @default(0)
+  emailLastError   String?
+  metadata         Json?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  booking          Booking?        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  packageBooking   PackageBooking? @relation(fields: [packageBookingId], references: [id], onDelete: Cascade)
+
+  @@index([status, emailedAt])
+  @@index([bookingRef])
+}
+
+enum ReceiptStatus {
+  PENDING
+  PROCESSING
+  AVAILABLE
+  FAILED
 }
 
 model Wishlist {

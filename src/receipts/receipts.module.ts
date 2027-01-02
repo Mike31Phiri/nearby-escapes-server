@@ -1,27 +1,23 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
-import { MailModule } from '../mail/mail.module';
+import { UploadsModule } from '../uploads/uploads.module';
 import {
   QueueRegistrationModule,
   QueuesModule,
 } from '../queues/queues.module';
-import {
-  EMAIL_EVENTS_QUEUE,
-  RECEIPT_EVENTS_QUEUE,
-} from '../queues/queues.constants';
+import { RECEIPT_EVENTS_QUEUE } from '../queues/queues.constants';
 import { ReceiptEventsProcessor } from './receipts.processor';
 import { ReceiptsService } from './receipts.service';
+import { AdminReceiptsController } from './controllers/admin.controller';
 
 @Module({
   imports: [
     PrismaModule,
-    MailModule,
+    UploadsModule,
     QueuesModule,
-    QueueRegistrationModule.forQueues([
-      RECEIPT_EVENTS_QUEUE,
-      EMAIL_EVENTS_QUEUE,
-    ]),
+    QueueRegistrationModule.forQueues([RECEIPT_EVENTS_QUEUE]),
   ],
+  controllers: [AdminReceiptsController],
   providers: [ReceiptsService, ReceiptEventsProcessor],
   exports: [ReceiptsService],
 })
