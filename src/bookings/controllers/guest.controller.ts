@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards, Version, VERSION_NEUTRAL } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -48,7 +48,6 @@ export class GuestBookingsController {
   @UseGuards(JwtAuthGuard, BookingRoleGuard)
   @Roles('GUEST')
   @Get(':id/receipt')
-  @Version(['1', VERSION_NEUTRAL])
   receipt(@CurrentUser() user: User, @Param('id') id: string) {
     return this.bookings.getReceipt(id, user.id, 'CUSTOMER');
   }
@@ -64,7 +63,6 @@ export class GuestBookingsController {
   @Public()
   @UseGuards(OptionalJwtAuthGuard)
   @Patch(':id')
-  @Version(['1', VERSION_NEUTRAL])
   @ApiOperation({
     summary:
       'Change guest details on an open 10-minute hold. Only a PENDING booking that is not past its window accepts it.',

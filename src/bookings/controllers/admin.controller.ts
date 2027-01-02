@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, UseGuards, Version, VERSION_NEUTRAL } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -29,7 +29,6 @@ export class AdminBookingsController {
   }
 
   @Get(':id/receipt')
-  @Version(['1', VERSION_NEUTRAL])
   receipt(@CurrentUser() user: User, @Param('id') id: string) {
     return this.bookings.getReceipt(id, user.id, 'ADMIN');
   }

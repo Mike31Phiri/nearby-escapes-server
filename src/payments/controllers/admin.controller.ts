@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, UseGuards, Version, VERSION_NEUTRAL } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -17,14 +17,12 @@ export class AdminPaymentsController {
   constructor(private readonly payments: PaymentsService) {}
 
   @Get('late')
-  @Version(['1', VERSION_NEUTRAL])
   listLate() {
     return this.payments.listLatePayments();
   }
 
   @Post(':id/rebook')
   @HttpCode(HttpStatus.OK)
-  @Version(['1', VERSION_NEUTRAL])
   @ApiOperation({ summary: 'Rebook a failed booking on a late payment' })
   rebook(@CurrentUser() user: User, @Param('id') id: string) {
     return this.payments.rebookLatePayment(id, user.id);
@@ -32,7 +30,6 @@ export class AdminPaymentsController {
 
   @Post(':id/refund')
   @HttpCode(HttpStatus.OK)
-  @Version(['1', VERSION_NEUTRAL])
   @ApiOperation({ summary: 'Refund a late payment instead of rebooking' })
   refund(
     @CurrentUser() user: User,

@@ -54,7 +54,7 @@ jest.mock('../src/search/search.service', () => ({
 jest.mock('../src/wishlist/wishlist.service', () => ({
   WishlistService: class WishlistService {},
 }));
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, VersioningType } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -306,6 +306,7 @@ describe('All active HTTP endpoints', () => {
     const moduleFixture: TestingModule = await builder.compile();
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api');
+    app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
     await app.init();
   });
 
@@ -322,7 +323,7 @@ describe('All active HTTP endpoints', () => {
     '$controller.$method $httpMethod /api$url',
     async ({ httpMethod, url, expectedStatus }) => {
       const requestBuilder = request(app.getHttpServer())[httpMethod](
-        `/api${url}`,
+        `/api/v1${url}`,
       );
       const response =
         httpMethod === 'get'

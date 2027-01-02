@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, Version, VERSION_NEUTRAL } from '@nestjs/common';
+import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../auth/decorators/public.decorator';
 import { PaymentsService } from '../payments.service';
@@ -10,7 +10,6 @@ export class PaymentCallbackController {
 
   @Public()
   @Post('airtel/callback')
-  @Version(['1', VERSION_NEUTRAL])
   @HttpCode(HttpStatus.OK)
   airtel(@Body() payload: Record<string, any>) {
     return this.payments.handleProviderCallback('airtel', payload);
@@ -18,7 +17,6 @@ export class PaymentCallbackController {
 
   @Public()
   @Post('mtn/callback')
-  @Version(['1', VERSION_NEUTRAL])
   @HttpCode(HttpStatus.OK)
   mtn(@Body() payload: Record<string, any>) {
     return this.payments.handleProviderCallback('mtn', payload);
@@ -26,7 +24,6 @@ export class PaymentCallbackController {
 
   @Public()
   @Post('eskrow/callback')
-  @Version(['1', VERSION_NEUTRAL])
   @HttpCode(HttpStatus.OK)
   eskrow(@Body() payload: Record<string, any>) {
     return this.payments.handleProviderCallback('eskrow', payload);
@@ -34,7 +31,6 @@ export class PaymentCallbackController {
 
   @Public()
   @Post('dpo/webhook')
-  @Version(['1', VERSION_NEUTRAL])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'DPO server-to-server webhook' })
   async dpo(@Body() payload: any) {

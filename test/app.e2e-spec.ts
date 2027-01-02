@@ -64,7 +64,7 @@ describe('AppController (e2e)', () => {
 
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api');
-    app.enableVersioning({ type: VersioningType.URI });
+    app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
     await app.listen(0);
   });
 
@@ -72,22 +72,22 @@ describe('AppController (e2e)', () => {
     await app.close();
   });
 
-  it('GET /api/search/stays serves the public stay search endpoint', () => {
+  it('GET /api/v1/search/stays serves the public stay search endpoint', () => {
     return request(app.getHttpServer())
-      .get('/api/search/stays')
+      .get('/api/v1/search/stays')
       .expect(200)
       .expect([]);
   });
 
-  it('GET /api/bookings/grouped rejects unauthenticated requests', () => {
+  it('GET /api/v1/bookings/grouped rejects unauthenticated requests', () => {
     return request(app.getHttpServer())
-      .get('/api/bookings/grouped')
+      .get('/api/v1/bookings/grouped')
       .expect(401);
   });
 
-  it('POST /api/admin/bookings/:id/check-in rejects unauthenticated requests', () => {
+  it('POST /api/v1/admin/bookings/:id/check-in rejects unauthenticated requests', () => {
     return request(app.getHttpServer())
-      .post('/api/admin/bookings/test-booking/check-in')
+      .post('/api/v1/admin/bookings/test-booking/check-in')
       .send({
         invoiceNumber: 'INV-TEST',
         payoutMethod: 'MOBILE_MONEY',
@@ -96,39 +96,39 @@ describe('AppController (e2e)', () => {
       .expect(401);
   });
 
-  it('POST /api/payments/dpo/webhook rejects malformed gateway callbacks', () => {
+  it('POST /api/v1/payments/dpo/webhook rejects malformed gateway callbacks', () => {
     return request(app.getHttpServer())
-      .post('/api/payments/dpo/webhook')
+      .post('/api/v1/payments/dpo/webhook')
       .send({})
       .expect(400);
   });
 
-  it('GET /api/packages serves the published package catalog', () => {
-    return request(app.getHttpServer()).get('/api/packages').expect(200).expect([]);
+  it('GET /api/v1/packages serves the published package catalog', () => {
+    return request(app.getHttpServer()).get('/api/v1/packages').expect(200).expect([]);
   });
 
-  it('POST /api/admin/packages is restricted to authenticated administrators', () => {
+  it('POST /api/v1/admin/packages is restricted to authenticated administrators', () => {
     return request(app.getHttpServer())
-      .post('/api/admin/packages')
+      .post('/api/v1/admin/packages')
       .send({})
       .expect(401);
   });
 
-  it('GET /api/admin/receipts is restricted to authenticated administrators', () => {
+  it('GET /api/v1/admin/receipts is restricted to authenticated administrators', () => {
     return request(app.getHttpServer())
-      .get('/api/admin/receipts')
+      .get('/api/v1/admin/receipts')
       .expect(401);
   });
 
-  it('POST /api/admin/receipts/:id/regenerate is restricted to authenticated administrators', () => {
+  it('POST /api/v1/admin/receipts/:id/regenerate is restricted to authenticated administrators', () => {
     return request(app.getHttpServer())
-      .post('/api/admin/receipts/test-receipt/regenerate')
+      .post('/api/v1/admin/receipts/test-receipt/regenerate')
       .expect(401);
   });
 
-  it('GET /api/notifications/stream requires a signed-in user', () => {
+  it('GET /api/v1/notifications/stream requires a signed-in user', () => {
     return request(app.getHttpServer())
-      .get('/api/notifications/stream')
+      .get('/api/v1/notifications/stream')
       .expect(401);
   });
 });
